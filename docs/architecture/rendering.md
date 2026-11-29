@@ -640,6 +640,9 @@ override decides it outright. `GLOB2_DEVICE_TIER=low|mid|high` or
 more hardware threads encode HD artwork as BC7 where the device samples it, others
 as BC3 (`DeviceProfile::bc7Artwork`, `hd_blocks=bc7|bc3` in telemetry; see
 [texture preparation](#runtime-backend-selection)); the tier does not change it.
+The tier also sizes the performance telemetry history: 8 MiB on Low, 16 MiB on Mid
+and 32 MiB on High (`DeviceProfile::perfHistoryMiB`, `perf_history_mib` in
+telemetry; see [history budget](../development/performance-telemetry.md#history-budget)).
 
 **Auto semantics.** Adaptive settings have an Auto state, and Auto is the
 default; Original and High resolution are explicit choices that the device never
@@ -1220,7 +1223,7 @@ not the renderer's architecture; the per-platform rows live in one table,
 | Platform | Auto order |
 | --- | --- |
 | Linux, Windows | programmable GL, Legacy GL (builds with OpenGL), SDL GPU, Portable SDL, Software |
-| macOS | programmable GL, SDL GPU, Legacy GL, Portable SDL, Software |
+| macOS | SDL GPU (Metal), programmable GL, Legacy GL, Portable SDL, Software |
 | Android, iOS | SDL GPU (Vulkan, Metal), programmable GL (OpenGL ES), Portable SDL, Software |
 | Browser | on a probed WebGL2 adapter: programmable GL, Legacy GL (builds with it), Software; otherwise Software. WebGPU stays opt-in |
 
@@ -1239,18 +1242,26 @@ Programmable GL has the lowest median and resident memory with a tail close to
 Legacy GL's, so it leads; SDL GPU's tail (p99, maximum and zoom frames over budget)
 is the worst, so it follows both GL renderers. Windows runs the same GL renderers
 and has no measurements of its own yet, so it shares the Linux row. The macOS row
-comes from the same memory scenario on a Retina Mac (master `5524479f28`, a
-3840x2160 drawable; footprint counts unified GPU memory):
+comes from the same memory scenario on a Retina Mac (master `9556ef8502`, a
+3840x2160 drawable, two runs each; footprint counts unified GPU memory):
 
 | Renderer | Frame p50 | p99 | Max | Peak RSS | Peak footprint |
 | --- | --- | --- | --- | --- | --- |
-| programmable GL | 11.2 ms | 29.3 ms | 108 ms | 1346 MiB | 1562 MiB |
-| SDL GPU (Metal) | 11.3 ms | 33.7 ms | 173 ms | 1163 MiB | 1419 MiB |
-| Legacy GL | 11.5 ms | 27.6 ms | 163 ms | 1218 MiB | 1651 MiB |
-| Portable SDL | 4.5 ms | 57.7 ms | 418 ms | 2347 MiB | 2730 MiB |
+| SDL GPU (Metal) | 7.7 ms | 27.8, 29.0 ms | 64, 68 ms | 1686, 1746 MiB | 2164, 2239 MiB |
+| programmable GL | 7.3 ms | 30.1, 30.7 ms | 70, 85 ms | 2077, 2172 MiB | 2469, 2548 MiB |
 
-Programmable GL has the best tail, SDL GPU the smallest footprint, and Legacy GL
-the largest footprint. Phones put SDL GPU first (user decision, 2026-11-17): it is the fully GPU
+SDL GPU matches programmable GL's frame times and holds about 300 MiB less, so
+it leads on macOS. The difference is Apple's OpenGL driver, which runs on Metal
+and keeps its own CPU copies of what the game uploads: in a heap capture of the
+[memory stress](../development/rendering-benchmarks.md#renderer-memory-stress)
+about 715 MiB of programmable GL's footprint was the driver's texture copies,
+upload buffer pool and render-target backing, memory no game counter sees and
+that SDL GPU never allocates. An earlier run (master `5524479f28`) had SDL GPU's
+longest frame at 173 ms against 108; its uploads copied every texture twice more
+than needed, which #2017 removed. That run also placed Legacy GL (largest
+footprint, 163 ms maximum) and Portable SDL (418 ms maximum) behind both.
+
+Phones put SDL GPU first (user decision, 2026-11-17): it is the fully GPU
 renderer on Vulkan and Metal, and the packages ship and verify its shaders
 (Android requires the Vulkan set, iOS device builds the Metal set). Programmable
 GL follows where the device or shaders are unavailable or the device is lost
@@ -1331,8 +1342,22 @@ with explicit depth passes and premultiplied atlas composition. Paint and materi
 revisions remain immutable for submitted draws. Source, geometry and atlas caches
 are rebuilt after switching or recovery.
 
-HD sprite frames are block-compressed on SDL GPU, programmable GL and legacy GL,
-in a quarter of the memory of RGBA. The 4x4 blocks of premultiplied colour step
+HD sprite frames keep CPU upload staging (a mip chain and its blocks) only where
+it is uploaded: legacy GL. Every other renderer, the presentation devices
+included, draws an HD frame as one level from its pixels (`singleLevelSampling`,
+devices through `blitLinear`), so there its inputs are decoded without a chain
+(`highResolutionInputMipmaps`; the half-resolution level still takes the chain's
+second level at decode) and a frame keeps none (`discardUploadPreparation`).
+Portable SDL and the devices draw the same frames, so switching among them
+reloads nothing; entering or leaving legacy GL reloads, as before. Surfaces the
+devices sample as mip chains (terrain pages, shadow masks, decor, the intro
+cover) prepare RGBA levels on the render thread; once the adapter's snapshot
+holds them the owner releases its copy (`releaseDeviceRgbaLevels`) and draws
+from the snapshot (`blitCached`), and a changed, evicted or trimmed surface
+prepares them again from its pixels within the frame's mip budget.
+
+Where chains are uploaded with blocks (legacy GL, and device surfaces given
+worker-prepared blocks), they take a quarter of the memory of RGBA. The 4x4 blocks of premultiplied colour step
 slightly along the edges where a frame's base and team layers meet (about 2% of the
 zoomed-in game screen differs from the portable renderer in the parity scenes).
 `GLOB2_HD_BLOCK_COMPRESSION=0` draws them uncompressed instead. SDL GPU and programmable GL sample
@@ -1461,6 +1486,9 @@ snapshot: it leaves the least-recently-used eviction list (an intrusive list, so
 admission evicts in constant time) and draws with `blitCached` in the sampling it
 was recorded with. Retained snapshots are capped at half of each budget class, so
 ordinary admission always has room, and at most 16 surfaces are released a frame.
+The registry marks them too (`RenderResources::retain`): a retained snapshot is its
+texture's only pixels, so it counts against the device limits alone, never the
+[snapshot limits](#snapshot-limits) that bound copies of pixels their owners keep.
 A device reset keeps them, and context recovery moves every snapshot to the
 replacement adapter (`adoptDeviceTextures`), so neither reloads anything. A backend
 switch or a failed recovery drops them; `Sprite::discardUnbackedHighResolution`
@@ -1513,8 +1541,31 @@ limit bounds the composed ground shadow masks (`ShadowMask`, 64 MiB on desktop,
 textures share the General class with HD frames.
 `GLOB2_RENDER_BUDGET=desktop|mobile|desktop-large|mobile-large`
 overrides the choice to measure one budget on another device, and
-`GLOB2_RENDER_BUDGET_TOTAL_MIB` replaces the total alone (the class limits stay),
-for tests and memory experiments that need the combined limit to bind. Test binaries
+`GLOB2_RENDER_BUDGET_TOTAL_MIB` replaces the device total alone (the class limits
+stay, and the snapshot limits stay within it), for tests and memory experiments
+that need the combined limit to bind.
+
+#### Snapshot limits
+
+Every snapshot in `RenderResources` counts against the device limits above, since
+any of them can become a texture. Most also duplicate pixels their owner keeps
+(native frames, atlas sources, terrain materials, HD team layers), so the registry
+bounds those, every snapshot not retained, by a second set of limits
+(`RenderBudget::Snapshots`; `RenderResources::snapshotClassLimit`,
+`admissibleBytes`). When one is full, admission evicts the least recently drawn
+unretained snapshot as it does for a full device class; its owner copies and
+uploads it again on its next draw. The standard budgets set them equal to their
+device limits, where retained HD frames and copies share one General class. The
+large budgets grow the device General class for retained HD frames, which are no
+copy, but not the room for copies: `desktopLarge` gives General snapshots 160 MiB,
+what `desktop` leaves them beside its 96 MiB of HD frames, and `mobileLarge` keeps
+the standard phone's 48 MiB, the least that holds the 22.4 MiB authored HD terrain
+block twice. Under the doubled class, the stress replay (programmable GL, Retina)
+had kept about 210 MiB of General copies against about 150 MiB under `desktop`.
+The terrain classes keep their device caps, since `RenderBudget::Terrain` already
+bounds the direct pass and the GPU page cache that own them. With half the large
+General class retained and the snapshot cap full, both still fit the class. GPU
+devices keep accounting their own textures against the device limits. Test binaries
 choose the platform's standard budget before any fixture runs, so results do not
 depend on the test machine's memory. WebGPU keeps its own limits.
 
@@ -1708,8 +1759,8 @@ ordered capture and cache cleanup.
 Ordinary sprite frames share CPU atlas pages across device backends. Pages use
 one-pixel gutters, child lifetime/revision stamps, a conservative 2048-pixel
 maximum and a shared 64 MiB CPU ownership budget. Mutations publish a new page;
-queued draw packets retain their original uploaded pixels. HD frames retain
-standalone authored mip chains.
+queued draw packets retain their original uploaded pixels. HD frames stay
+standalone (single-level on devices).
 
 Authored HD texture mip chains retain CPU-generated RGBA levels, including padded
 level zero. The WebGPU adapter allocates the complete chain, uploads owned copies
@@ -1796,6 +1847,8 @@ These paths change presentation work only; simulation and saved state are unchan
 `RenderFrame` records ordered packets with explicit clips, transforms, targets, blending and depth. Adjacent compatible packets batch without reordering. The recorder flushes at 4096 commands and bounds geometry storage; a rejected submission abandons the incomplete frame rather than exposing partial output.
 
 `RenderResources` supplies generation-checked logical texture and buffer handles, immutable content revisions, retained restoration pixels and per-class budgets. Mutation preserves the content referenced by older submissions. Deletion retires a logical identity while its snapshots remain owned by submitted work. Backends maintain their own allocation generations and upload revisions.
+
+A revision copies its source pixels unless their owner has frozen them. `DrawableSurface::freezePixels` declares pixels final: decoded sprite frames (native, team and HD layers), the sprite atlases and recoloured or silhouette clones once built. The surface then records its owner, weakly, in its SDL properties (`publishFrozenSurface`), and `RenderResources::copy` shares that surface instead of duplicating it (`TextureRevision::sharesOwnerPixels`), so the owner's pixels and the restoration snapshot are one allocation, which lives until both let go. SDL never copies the record to a duplicate, so only the frozen surface itself is shared. Every write through the surface (its drawing methods, `shiftHSV`, `setRes`, `loadImage`, terrain `takePixels`) thaws it first: it takes the pixels back when nothing shares them, else writes a copy, so a snapshot keeps exactly the pixels it was taken from. Marking a raw write on frozen pixels asserts in debug builds. A shared revision is admitted and charged exactly like a copy, the [snapshot limits](#snapshot-limits) included, so the same textures stay resident and only the memory is saved (exempting them kept more textures on the device, which spent the saving); `device_shared_bytes` reports the shared part of `device_snapshot_bytes`. Surfaces rewritten in place (terrain pages and atlases, overview pages, shadow masks, previews, skin pages) stay unfrozen and copied.
 
 `RenderDevice` owns submission, completion, capture and presentation. The software device and existing drawing adapter exercise the contract without hardware. Capture tickets retain frame identity, recording generation, dimensions, timestamps and semantic context; cancellation and telemetry stay bounded. A fake asynchronous device tests admission, retained revisions, deletion, cancellation and recovery.
 

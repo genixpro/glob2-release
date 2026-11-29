@@ -54,7 +54,7 @@ namespace GAGCore
     struct RenderOperations;
 	
 	class Sprite;
-	namespace RenderMemory { struct SpriteUsage; }
+	namespace RenderMemory { struct SpriteUsage; struct SpriteCpuBytes; }
 	
 	//! Font with a given foundry, shape and color
 	class Font
@@ -163,6 +163,18 @@ namespace GAGCore
         friend class SpriteLoad;
 		//! the underlying software SDL surface
 		SDL_Surface *sdlsurface;
+		//! Set while the pixels are frozen (freezePixels): then this owns
+		//! sdlsurface, which device restoration snapshots share.
+		std::shared_ptr<SDL_Surface> frozenSurface;
+		//! Before any write or replacement of the pixels: frozen ones become
+		//! this surface's own again, copied first if a snapshot shares them.
+		void thawPixels();
+		//! Frees (or, when frozen, lets go of) the pixels; sdlsurface is null after.
+		void dropPixels();
+		//! A raw write was marked: it must not have reached frozen pixels
+		//! (asserts in debug builds; thaws, too late for snapshots, otherwise).
+		void notePixelWrite() { if (frozenSurface) pixelsWrittenWhileFrozen(); }
+		void pixelsWrittenWhileFrozen();
 		// Texture dimensions
 		std::optional<TextureInfo> textureInfo;
         Sprite *spriteSource = nullptr;
@@ -309,7 +321,21 @@ namespace GAGCore
         std::uint64_t lifetimeIdentity() const { return surfaceIdentity; }
         std::uint64_t contentRevision() const { return pixelRevision; }
         virtual void prepareDraw() {}
-        void markPixelsChanged() { ++pixelRevision; }
+        void markPixelsChanged() { notePixelWrite(); ++pixelRevision; }
+        //! Frees the upload staging (worker-prepared mip chain, blocks and
+        //! upload pixels) of a surface no renderer will upload from; a
+        //! renderer that does need it prepares it again from the pixels.
+        void discardUploadPreparation();
+        //! Declares the pixels final: nothing writes them in place again (a
+        //! change replaces them). Device restoration snapshots then share them
+        //! rather than copying them (RenderResources::copy); any later write
+        //! through this surface copies them back first (thawPixels). For decoded
+        //! sprite frames, atlases and recoloured clones once built.
+        void freezePixels();
+        bool pixelsFrozen() const { return frozenSurface != nullptr; }
+        //! Raw writes marked on frozen pixels since launch: each one a writer
+        //! that skipped thawPixels(); zero in a correct build.
+        static std::uint64_t frozenPixelWrites();
         //! Marks raw writes confined to `dirty` (surface pixel rectangles). The
         //! portable renderer then updates only those rectangles of a texture
         //! holding the previous revision; other backends upload as usual.
@@ -1317,6 +1343,8 @@ namespace GAGCore
 		static TeamColorStats teamColorStats();
 		//! Resident pixel and texture bytes of each loaded sprite, for RenderMemory::sprites().
 		static void memoryUsage(std::vector<RenderMemory::SpriteUsage> &usage);
+		//! CPU pixel totals for RenderMemory::spriteCpuBytes().
+		static void cpuMemory(RenderMemory::SpriteCpuBytes &bytes);
 		static void setHighResolution(bool enabled);
         static void requestHighResolution(bool enabled);
         static bool highResolutionRequested();

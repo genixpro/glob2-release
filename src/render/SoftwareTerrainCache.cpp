@@ -688,6 +688,47 @@ void buildTerrainJob(std::span<TerrainCellResult> results,
 }
 } // namespace
 
+// A charge against SoftwareTerrainCache::InFlight, released when its holder
+// (a pending page or keyframe job) is destroyed: by the graphics thread, or by
+// the worker or queue purge that drops the holder's last task.
+struct TerrainReservation
+{
+    std::shared_ptr<SoftwareTerrainCache::InFlight> ledger;
+    std::size_t pages = 0, pageBytes = 0, keyframeItems = 0;
+    TerrainReservation() = default;
+    TerrainReservation(std::shared_ptr<SoftwareTerrainCache::InFlight> to, std::size_t pageCount, std::size_t bytes,
+                       std::size_t items)
+        : ledger(std::move(to)), pages(pageCount), pageBytes(bytes), keyframeItems(items)
+    {
+        ledger->pages += pages;
+        ledger->pageBytes += pageBytes;
+        ledger->keyframeItems += keyframeItems;
+    }
+    TerrainReservation(const TerrainReservation &) = delete;
+    TerrainReservation &operator=(const TerrainReservation &) = delete;
+    TerrainReservation &operator=(TerrainReservation &&other) noexcept
+    {
+        release();
+        ledger = std::move(other.ledger);
+        pages = other.pages;
+        pageBytes = other.pageBytes;
+        keyframeItems = other.keyframeItems;
+        other.ledger.reset();
+        return *this;
+    }
+    ~TerrainReservation() { release(); }
+    explicit operator bool() const { return ledger != nullptr; }
+    void release()
+    {
+        if (!ledger)
+            return;
+        ledger->pages -= pages;
+        ledger->pageBytes -= pageBytes;
+        ledger->keyframeItems -= keyframeItems;
+        ledger.reset();
+    }
+};
+
 // A cold page, or an animation refresh of a valid one, composed off the
 // graphics thread. Workers write only into this object's pixels and results,
 // from an immutable material snapshot; the graphics thread installs the
@@ -732,15 +773,29 @@ struct TerrainPendingPage
     bool base = false;
     std::atomic<bool> cancelled{false}, failed{false};
     std::uint64_t wanted = 0;
+    // Its slot and pixel bytes in the cache's InFlight, taken at its first
+    // submission; declared last, so it goes after the pixels it charges for.
+    TerrainReservation reservation;
     bool done() const { return remaining.load(std::memory_order_acquire) == 0; }
+    std::size_t bytes() const
+    {
+        return (pixels ? std::size_t(pixels->pitch) * pixels->h : cellPixels.size() * sizeof(Uint32)) +
+               native.size() * sizeof(Uint32);
+    }
 };
 
 namespace
 {
-// Queues a pending page's jobs on the shared presentation workers.
+// Queues a pending page's jobs on the shared presentation workers. Each task
+// holds the page; once it is cancelled, queued tasks never start and a purge
+// drops them, so its pixels, snapshot and reservation go together.
 void submitPage(const std::shared_ptr<TerrainPendingPage> &page,
+                const std::shared_ptr<SoftwareTerrainCache::InFlight> &inFlight,
                 BackgroundWork::Priority priority = BackgroundWork::Priority::Visible)
 {
+    if (!page->reservation)
+        page->reservation = TerrainReservation(inFlight, 1, page->bytes(), 0);
+    const BackgroundWork::Cancel cancel(page, &page->cancelled);
     for (std::size_t task = 0; task < page->jobs; ++task)
         BackgroundWork::submit([page]
         {
@@ -761,14 +816,18 @@ void submitPage(const std::shared_ptr<TerrainPendingPage> &page,
                 }
             }
             page->remaining.fetch_sub(1, std::memory_order_acq_rel);
-        }, priority);
+        }, priority, cancel);
 }
 }
 
 void SoftwareTerrainCache::cancelPending()
 {
+    purgeWanted |= !pending.empty() || (round && !round->pages.empty());
     for (auto &page : pending)
         page->cancelled.store(true, std::memory_order_relaxed);
+    if (round)
+        for (auto &page : round->pages)
+            page->cancelled.store(true, std::memory_order_relaxed);
     pending.clear();
     workerMaterials.reset();
     // Without background work, pages compose at the live phase again.
@@ -776,6 +835,14 @@ void SoftwareTerrainCache::cancelPending()
     shownPhase = {};
     publishStaged();
     dropKeyframes();
+    if (purgeWanted)
+        purgeCancelledWork();
+}
+
+void SoftwareTerrainCache::purgeCancelledWork()
+{
+    purgeWanted = false;
+    BackgroundWork::purgeCancelled();
 }
 
 std::size_t SoftwareTerrainCache::GPUBudget() { return GAGCore::platformRenderBudget().terrain.resident; }
@@ -1439,6 +1506,9 @@ struct SoftwareTerrainCache::KeyframeJob
 	std::vector<Item> items;
 	std::size_t pixels = 0;
 	std::atomic<bool> cancelled{false}, failed{false}, done{false};
+	// Its items in the cache's InFlight, taken when it is queued; last, so it
+	// goes after the items' pixels.
+	TerrainReservation reservation;
 	void run()
 	{
 		try
@@ -1672,15 +1742,39 @@ void SoftwareTerrainCache::classifyKeyframes(Chunk &page, const TerrainVisual::C
 	}
 }
 
+void SoftwareTerrainCache::cancelKeyframeJob(KeyframeJob &job)
+{
+	job.cancelled.store(true, std::memory_order_relaxed);
+	purgeWanted = true;
+	const int ring = ringSlot(job.key);
+	for (auto &item : job.items)
+	{
+		auto set = item.set.lock();
+		if (!set || item.entry >= int(set->entries.size()))
+			continue;
+		auto &entry = set->entries[item.entry];
+		if (entry.serial == item.serial && entry.slots[ring].pending == job.key)
+			entry.slots[ring].pending = NoKey;
+	}
+}
+
 void SoftwareTerrainCache::dropKeyframes()
 {
+	// Queued jobs never start, and the purge releases their snapshots and
+	// pixels now rather than when a worker reaches them.
 	for (auto &job : keyframeJobs)
 		job->cancelled.store(true, std::memory_order_relaxed);
 	for (auto &job : overlayJobs)
 		job->cancelled.store(true, std::memory_order_relaxed);
+	if (!keyframeJobs.empty() || !overlayJobs.empty())
+		purgeWanted = true;
 	if (keyframeJobs.empty() && overlayJobs.empty() && keySnapshots.empty() && uniformKeyframes.empty() &&
 		keyframeDraws.empty() && overlayDraws.empty())
+	{
+		if (purgeWanted)
+			purgeCancelledWork();
 		return;
+	}
 	keyframeJobs.clear();
 	overlayJobs.clear();
 	keySnapshots.clear();
@@ -1700,6 +1794,8 @@ void SoftwareTerrainCache::dropKeyframes()
 			page->keyframes.reset();
 			page->calmOverlays.reset();
 		}
+	if (purgeWanted)
+		purgeCancelledWork();
 }
 
 std::size_t SoftwareTerrainCache::keyframeBytes() const
@@ -1825,6 +1921,17 @@ void SoftwareTerrainCache::updateKeyframes(TerrainVisual::Compositor &compositor
 	// The view's key, from which keyframes are wanted: behind `now` while the
 	// workers have not given every shown cell the keys after it.
 	std::int64_t base = keyBase(now);
+	// Keyframes of keys the view has passed are never drawn: their jobs go,
+	// with the snapshots they hold, instead of composing behind current work.
+	// (A job of an older generation of its key still runs: its keyframe shows
+	// until the new generation's replaces it.)
+	std::erase_if(keyframeJobs, [&](const std::shared_ptr<KeyframeJob> &job)
+	{
+		if (job->key >= base || job->done.load(std::memory_order_acquire))
+			return false;
+		cancelKeyframeJob(*job);
+		return true;
+	});
 	const auto wantKeys = [&](const std::shared_ptr<KeyframeSet> &set, int entry, Chunk &page, int cell)
 	{
 		for (auto key = base; key <= base + 2; ++key)
@@ -2130,23 +2237,25 @@ void SoftwareTerrainCache::updateKeyframes(TerrainVisual::Compositor &compositor
 	// graphics-thread work.
 	constexpr std::size_t ItemsPerJob = 16, PixelsPerJob = 64 * 1024;
 	constexpr std::size_t ItemsPerFrame = 2048, ItemsInFlight = 8192;
-	std::size_t inFlight = 0;
-	for (const auto &job : keyframeJobs)
-		inFlight += job->items.size();
+	// Items of every job still alive, cancelled ones a worker or the queue
+	// has not yet dropped included.
+	const std::size_t inFlight = this->inFlight->keyframeItems.load(std::memory_order_relaxed);
 	std::stable_sort(wants.begin(), wants.end(), [](const Want &a, const Want &b) { return a.key < b.key; });
 	std::map<std::tuple<std::int64_t, int, int>, std::shared_ptr<KeyframeJob>> filling;
 	// The keyframes the view crossfades now go ahead of queued page work
 	// (a zoom queues a view of pages at another density): behind it, the
 	// water would hold still until those pages composed. They queue First,
-	// which runs the last submitted first, so they go in reverse.
+	// in order, after every other job is formed.
 	std::vector<std::shared_ptr<KeyframeJob>> urgent;
 	const auto submit = [&](std::shared_ptr<KeyframeJob> job)
 	{
+		job->reservation = TerrainReservation(this->inFlight, 0, 0, job->items.size());
 		keyframeJobs.push_back(job);
 		if (job->key <= now + 1)
 			urgent.push_back(std::move(job));
 		else
-			BackgroundWork::submit([job] { job->run(); }, BackgroundWork::Priority::Visible);
+			BackgroundWork::submit([job] { job->run(); }, BackgroundWork::Priority::Visible,
+								   BackgroundWork::Cancel(job, &job->cancelled));
 	};
 	std::size_t launched = 0;
 	for (auto &want : wants)
@@ -2219,8 +2328,9 @@ void SoftwareTerrainCache::updateKeyframes(TerrainVisual::Compositor &compositor
 	for (auto &[key, job] : filling)
 		if (job)
 			submit(job);
-	for (auto job = urgent.rbegin(); job != urgent.rend(); ++job)
-		BackgroundWork::submit([job = *job] { job->run(); }, BackgroundWork::Priority::First);
+	for (auto &job : urgent)
+		BackgroundWork::submit([job] { job->run(); }, BackgroundWork::Priority::First,
+							   BackgroundWork::Cancel(job, &job->cancelled));
 	// Launch the wanted calm overlays: each composes once for its cell.
 	constexpr std::size_t OverlaysPerJob = 32, OverlaysPerFrame = 1024, OverlaysInFlight = 4096;
 	std::size_t overlaysInFlight = 0;
@@ -2252,14 +2362,16 @@ void SoftwareTerrainCache::updateKeyframes(TerrainVisual::Compositor &compositor
 		if (overlayJob->items.size() >= OverlaysPerJob)
 		{
 			overlayJobs.push_back(overlayJob);
-			BackgroundWork::submit([job = overlayJob] { job->run(); }, BackgroundWork::Priority::First);
+			BackgroundWork::submit([job = overlayJob] { job->run(); }, BackgroundWork::Priority::First,
+								   BackgroundWork::Cancel(overlayJob, &overlayJob->cancelled));
 			overlayJob.reset();
 		}
 	}
 	if (overlayJob)
 	{
 		overlayJobs.push_back(overlayJob);
-		BackgroundWork::submit([job = overlayJob] { job->run(); }, BackgroundWork::Priority::First);
+		BackgroundWork::submit([job = overlayJob] { job->run(); }, BackgroundWork::Priority::First,
+							   BackgroundWork::Cancel(overlayJob, &overlayJob->cancelled));
 	}
 	// Keyframes of pages the view has left for two seconds, and of uniform
 	// cells at a density it left for ten, go.
@@ -2725,6 +2837,32 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 			int installs = 0;
 			// Visible pages install before pages composed ahead of the camera.
 			std::stable_partition(pending.begin(), pending.end(), [](const auto &page) { return !page->ahead; });
+			// Diagnostic (checkPublishedPages): a page about to be published
+			// must have its density's size and, while the terrain is as it was
+			// launched, each discovered cell's current recipe.
+			const auto verifyPublished = [&](const TerrainPendingPage &page, int side, int span)
+			{
+				if (!checkPublishedPages)
+					return;
+				const char *problem = nullptr;
+				if (page.pixels && (page.pixels->w != side || page.pixels->h != side))
+					problem = "size";
+				else if (page.terrainRevision == terrainRevision)
+					for (int i = 0; i < ChunkTiles * ChunkTiles && !problem; ++i)
+						if (i % ChunkTiles < span && i / ChunkTiles < span && page.tiles[i].discovered &&
+							!(compositor.describe(map, page.x + i % ChunkTiles, page.y + i / ChunkTiles) ==
+							  page.tiles[i].recipe))
+							problem = "recipe";
+				if (!problem)
+					return;
+				++publishMismatches;
+				if (publishMismatches <= 32)
+					std::fprintf(stderr,
+								 "TERRAIN_PAGE_MISMATCH problem=%s x=%d y=%d scale=%d reduction=%d base=%d side=%d "
+								 "pixels=%d view_scale=%d view_reduction=%d\n",
+								 problem, page.x, page.y, page.scale, page.downsample, int(page.base), side,
+								 page.pixels ? page.pixels->w : 0, resolution, downsample);
+			};
 			std::erase_if(pending, [&](const std::shared_ptr<TerrainPendingPage> &page)
 			{
 				// Animation rounds stage their refreshes below, after the view's pages.
@@ -2746,6 +2884,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 					const int column = page->x / ChunkTiles, row = page->y / ChunkTiles;
 					if (page->downsample != baseReduction || column >= baseColumns || row >= baseRows)
 						return true;
+					verifyPublished(*page, ChunkPixels / baseReduction, ChunkTiles);
 					auto fresh = std::make_unique<Chunk>();
 					fresh->x = page->x;
 					fresh->y = page->y;
@@ -2784,6 +2923,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 				if (!makeRoom(storageFor(page->scale, page->downsample), 0,
 							  page->ahead ? std::max<std::uint64_t>(1, frame > AheadIdleFrames ? frame - AheadIdleFrames : 1) : 0))
 					return true;
+				verifyPublished(*page, int(side), pageTilesAt(page->scale));
 				auto fresh = std::make_unique<Chunk>();
 				fresh->x = page->x;
 				fresh->y = page->y;
@@ -2828,6 +2968,41 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 				return true;
 			});
 		}
+		// Whether a composed page still shows the map as it is now: its
+		// terrain and its discovered cells. A page another density composed
+		// earlier, under less discovery, would otherwise stand in with
+		// undiscovered (black) cells where the map has been explored since.
+		// A page found current is stamped, so later frames skip the scan.
+		const auto showsMapNow = [&](Chunk &page) -> bool
+		{
+			if (page.seed != map.terrainSeed())
+				return false;
+			const int span = page.span;
+			if (page.recipeTerrainRevision != terrainRevision)
+			{
+				std::array<Uint32, SourceSpan * SourceSpan> sources{};
+				for (int y = -SourceHalo; y <= span + SourceHalo; ++y)
+					for (int x = -SourceHalo; x <= span + SourceHalo; ++x)
+						sources[(y + SourceHalo) * SourceSpan + x + SourceHalo] = map.vertexTerrainAt(page.x + x, page.y + y);
+				if (sources != page.sources)
+					return false;
+				page.recipeTerrainRevision = terrainRevision;
+			}
+			if (page.discoveryStamped && page.discoveryWhole == wholeMap &&
+				(wholeMap || (page.discoveryRevision == map.discoveryRevision() && page.discoveryTeams == visibleTeams)))
+				return true;
+			for (int y = 0; y < span; ++y)
+				for (int x = 0; x < span; ++x)
+					if ((wholeMap || map.isMapPartiallyDiscovered(page.x + x - 1, page.y + y - 1, page.x + x + 1,
+																  page.y + y + 1, visibleTeams)) !=
+						page.tiles[y * ChunkTiles + x].discovered)
+						return false;
+			page.discoveryRevision = map.discoveryRevision();
+			page.discoveryTeams = visibleTeams;
+			page.discoveryWhole = wholeMap;
+			page.discoveryStamped = true;
+			return true;
+		};
 		// The resident base page holding world tile (wx, wy), when it shows the
 		// map as it is now: a page whose terrain or discovered cells changed
 		// draws nothing and composes again.
@@ -2841,38 +3016,8 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 			Chunk *base = basePages[std::size_t(row) * baseColumns + column].get();
 			if (!base || !base->valid || !base->image)
 				return nullptr;
-			const int px = column * ChunkTiles, py = row * ChunkTiles;
-			if (base->seed != map.terrainSeed())
+			if (!showsMapNow(*base))
 				base->valid = false;
-			else if (base->recipeTerrainRevision != terrainRevision)
-			{
-				std::array<Uint32, SourceSpan * SourceSpan> sources{};
-				for (int y = -SourceHalo; y <= ChunkTiles + SourceHalo; ++y)
-					for (int x = -SourceHalo; x <= ChunkTiles + SourceHalo; ++x)
-						sources[(y + SourceHalo) * SourceSpan + x + SourceHalo] = map.vertexTerrainAt(px + x, py + y);
-				if (sources == base->sources)
-					base->recipeTerrainRevision = terrainRevision;
-				else
-					base->valid = false;
-			}
-			if (base->valid && !(base->discoveryWhole == wholeMap &&
-				(wholeMap || (base->discoveryRevision == map.discoveryRevision() && base->discoveryTeams == visibleTeams))))
-			{
-				for (int y = 0; y < ChunkTiles && base->valid; ++y)
-					for (int x = 0; x < ChunkTiles; ++x)
-						if ((wholeMap || map.isMapPartiallyDiscovered(px + x - 1, py + y - 1, px + x + 1, py + y + 1,
-																	  visibleTeams)) != base->tiles[y * ChunkTiles + x].discovered)
-						{
-							base->valid = false;
-							break;
-						}
-				if (base->valid)
-				{
-					base->discoveryRevision = map.discoveryRevision();
-					base->discoveryTeams = visibleTeams;
-					base->discoveryWhole = wholeMap;
-				}
-			}
 			return base->valid ? base : nullptr;
 		};
 		// The page at its nearest other density; never the view's own density.
@@ -2901,7 +3046,9 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 				}
 				else if ((chunk->x & ~(pageTiles - 1)) == wx && (chunk->y & ~(pageTiles - 1)) == wy)
 					cells = chunk->span * chunk->span;
-				if (!cells)
+				// Pages of other densities are checked only when their own
+				// density is in view: one stale since must not stand in.
+				if (!cells || !showsMapNow(*chunk))
 					continue;
 				auto &density = densities[{chunk->scale, chunk->downsample}];
 				density.first.push_back(chunk.get());
@@ -2972,9 +3119,26 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 		const auto frameMaterials = [&]
 		{
 			if (!snapshot)
+			{
 				workerMaterials = snapshot = compositor.cpuMaterials();
+				workerStillEpoch = stillEpoch(compositor);
+			}
 			materialsUsed = frame;
 			return snapshot;
+		};
+		// A keyframed page holds still pixels and records no revision for
+		// animated materials (pageRevision): while the still artwork is
+		// unchanged, its launch reuses the workers' snapshot rather than one
+		// taken at this frame's animation phase, so pages in flight share a
+		// generation instead of each pinning its own animated textures.
+		const auto pageMaterials = [&]
+		{
+			if (keyframing && !snapshot && workerMaterials && workerStillEpoch == stillEpoch(compositor))
+			{
+				materialsUsed = frame;
+				return workerMaterials;
+			}
+			return frameMaterials();
 		};
 		// Material sheets load on demand: a cell whose sheets are still loading
 		// stays uncomposed, so the chain beneath (another density, the
@@ -3043,7 +3207,10 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 				if (entry.stale[i] || paletteChanged(tile.recipe, materialChanged) ||
 					(!keyframing && tileSurfChanged(tile.recipe, entry.surfTime, compositor, now)))
 				{
-					if (shown[i])
+					// The round's snapshot holds the materials prepared for the
+					// view it started in. A cell it lacks a texture for would
+					// compose transparent: it stays stale for a round that has.
+					if (shown[i] && snapshotCovers(*phase.materials, tile.recipe))
 						changed.push_back(i);
 					else
 						page->skipped[i] = true;
@@ -3097,7 +3264,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 			page->wanted = frame;
 			pending.push_back(page);
 			round->pages.push_back(page);
-			submitPage(page);
+			submitPage(page, inFlight);
 			units = changed.size();
 		};
 		const auto launch = [&](int wx, int wy, const std::array<Tile, ChunkTiles * ChunkTiles> &tiles,
@@ -3125,7 +3292,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 									 [&](const auto &revision) { return revision.first == palette[k]; }))
 						page->materialRevisions.emplace_back(palette[k], pageRevision(compositor, palette[k]));
 			}
-			page->materials = frameMaterials();
+			page->materials = pageMaterials();
 			page->discoveryRevision = map.discoveryRevision();
 			page->discoveryTeams = visibleTeams;
 			page->discoveryWhole = wholeMap;
@@ -3165,7 +3332,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 			page->remaining.store(page->jobs, std::memory_order_relaxed);
 			page->wanted = frame;
 			pending.push_back(page);
-			submitPage(page, ahead ? BackgroundWork::Priority::Ahead : BackgroundWork::Priority::Visible);
+			submitPage(page, inFlight, ahead ? BackgroundWork::Priority::Ahead : BackgroundWork::Priority::Visible);
 		};
 		// Graphics-thread work this frame for the workers: cells described for
 		// launches, and native pages copied for reductions, a quarter as costly,
@@ -3188,23 +3355,23 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 		// In-flight buffers are bounded in bytes too: at four times density a
 		// page is 16 MiB. One launch always goes when nothing is in flight.
 		constexpr std::size_t PendingBytes = 64u * 1024 * 1024;
-		const auto pendingBytes = [&]
-		{
-			std::size_t total = 0;
-			for (const auto &page : pending)
-				total += (page->pixels ? std::size_t(page->pixels->pitch) * page->pixels->h
-									   : page->cellPixels.size() * sizeof(Uint32)) +
-						 page->native.size() * sizeof(Uint32);
-			return total;
-		};
-		const auto roomFor = [&](std::size_t bytes) { return pending.empty() || pendingBytes() + bytes <= PendingBytes; };
+		// Both count every page still alive (InFlight), cancelled pages whose
+		// tasks are queued or running included, so the bounds hold for memory.
+		const auto pendingBytes = [&] { return inFlight->pageBytes.load(std::memory_order_relaxed); };
+		const auto roomFor = [&](std::size_t bytes)
+		{ return inFlight->pages.load(std::memory_order_relaxed) == 0 || pendingBytes() + bytes <= PendingBytes; };
 		const int pageSide = pageTiles * 32 * resolution / downsample;
 		const std::size_t pageBytes = std::size_t(pageSide) * pageSide * 4;
 		const auto refreshesPending = [&]
 		{ return std::size_t(std::count_if(pending.begin(), pending.end(), [](const auto &page) { return page->refresh && !page->done(); })); };
-		// Pages composing ahead of the camera take no slot from visible work.
+		// Pages composing ahead of the camera take no slot from visible work;
+		// cancelled pages not yet released do.
 		const auto visiblePending = [&]
-		{ return std::size_t(std::count_if(pending.begin(), pending.end(), [](const auto &page) { return !page->ahead; })); };
+		{
+			const std::size_t live = inFlight->pages.load(std::memory_order_relaxed);
+			const std::size_t orphans = live > pending.size() ? live - pending.size() : 0;
+			return orphans + std::size_t(std::count_if(pending.begin(), pending.end(), [](const auto &page) { return !page->ahead; }));
+		};
 		// Whether a missing page found no slot this frame; refreshes then wait.
 		bool waiting = false;
 		// Visit the view's centre first so workers fill it before its edges.
@@ -3358,7 +3525,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 							if (page->ahead && !page->refresh)
 							{
 								page->ahead = false;
-								submitPage(page);
+								submitPage(page, inFlight);
 							}
 							return page.get();
 						}
@@ -3763,6 +3930,31 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 					if (any)
 						round = AnimationRound{{frameMaterials(), std::move(live)}, {}};
 				}
+				// A round keeps the snapshot of the view it started in. After a
+				// jump, the pages drawn now can need materials that view did not
+				// prepare: start again from this frame's snapshot, which has them.
+				if (round && round->phase.materials != snapshot)
+				{
+					bool uncovered = false;
+					for (std::size_t k = 0; k < drawn.size() && !uncovered; ++k)
+					{
+						if (!behind(k, round->phase.revisions, round->phase.materials->surfTime))
+							continue;
+						for (int i = 0; i < ChunkTiles * ChunkTiles && !uncovered; ++i)
+							uncovered = shownCells[k][i] && drawn[k]->tiles[i].discovered &&
+								!snapshotCovers(*round->phase.materials, drawn[k]->tiles[i].recipe);
+					}
+					if (uncovered)
+					{
+						for (const auto &refresh : round->pages)
+						{
+							refresh->cancelled.store(true, std::memory_order_relaxed);
+							std::erase(pending, refresh);
+						}
+						round.reset();
+						continue;
+					}
+				}
 				if (round)
 				{
 					const auto &phase = round->phase;
@@ -3979,7 +4171,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 					page->mixedAtDensity = mixedCellsAtDensity();
 					page->seed = map.terrainSeed();
 					page->terrainRevision = terrainRevision;
-					page->materials = frameMaterials();
+					page->materials = pageMaterials();
 					page->discoveryRevision = map.discoveryRevision();
 					page->discoveryTeams = visibleTeams;
 					page->discoveryWhole = wholeMap;
@@ -4002,7 +4194,7 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 					page->remaining.store(page->jobs, std::memory_order_relaxed);
 					page->wanted = frame;
 					pending.push_back(page);
-					submitPage(page, BackgroundWork::Priority::Ahead);
+					submitPage(page, inFlight, BackgroundWork::Priority::Ahead);
 				});
 				launchUnits += ChunkTiles * ChunkTiles;
 			}
@@ -4024,8 +4216,13 @@ bool SoftwareTerrainCache::prepareAtResolution(const SceneMap &map, GAGCore::Spr
 			if (page->base || page->wanted + 8 >= frame)
 				return false;
 			page->cancelled.store(true, std::memory_order_relaxed);
+			purgeWanted = true;
 			return true;
 		});
+		// This frame's cancelled pages and keyframe jobs leave the workers'
+		// queue now, releasing their slots, pixels and snapshots.
+		if (purgeWanted)
+			purgeCancelledWork();
 		// Compose the overlay tiles the view's cells use now, so each atlas
 		// uploads once rather than again for every variant the draw meets.
 		for (const auto &copy : copies)
@@ -4350,6 +4547,15 @@ std::size_t SoftwareTerrainCache::pixelBytes() const
 		if (chunk->image) add(chunk->image->getSDLSurface());
 		add(chunk->parked.get());
 	}
+	return total;
+}
+
+std::size_t SoftwareTerrainCache::parkedPixelBytes() const
+{
+	std::size_t total = 0;
+	for (const auto &chunk : chunks)
+		if (const auto *pixels = chunk->parked.get())
+			total += std::size_t(pixels->pitch) * pixels->h;
 	return total;
 }
 

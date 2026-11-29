@@ -171,6 +171,7 @@ set(GLOB2_CLIENT_SOURCES
     src/map/FertilityCalculator.cpp
     src/map/FertilityField.cpp
     src/game/Game.cpp
+    src/game/GameMemory.cpp
     src/game/GameAI.cpp
     src/game/Game_orders.cpp
     src/game/orders/OrderValidation.cpp
@@ -307,6 +308,7 @@ set(GLOB2_CLIENT_SOURCES
     src/ui/screens/ProblemReportScreen.cpp
     src/ui/DiscordCommunity.cpp
     src/map/Map.cpp
+    src/map/MapMemory.cpp
     src/map/TerrainProperties.cpp
     src/map/TerrainRegistry.cpp
     src/map/TerrainCatalog.cpp
@@ -443,6 +445,7 @@ set(GLOB2_CLIENT_SOURCES
     src/map/gradient/GradientRuntime.cpp
     src/map/gradient/BuildingGradientSearch.cpp
     src/map/gradient/MapRouting.cpp
+    src/map/gradient/MapRoutingMemory.cpp
     src/map/gradient/MapGradientArea.cpp
     src/map/gradient/MapGradientBuilding.cpp
     src/map/gradient/MapGradientChamfer.cpp
@@ -902,6 +905,7 @@ set(GLOB2_GAG_SOURCES
     libs/gag/src/ParallelPresentationWork.cpp
     libs/gag/src/ThreadSupport.cpp
     libs/gag/src/PerformanceTelemetry.cpp
+    libs/gag/src/ProcessMemory.cpp
     libs/gag/src/BackgroundFileWriter.cpp
     libs/gag/src/Sha1.cpp
     libs/gag/src/RenderBackend.cpp
@@ -1172,6 +1176,7 @@ set(GLOB2_ANDROID_SOURCES
     src/map/FertilityCalculator.cpp
     src/map/FertilityField.cpp
     src/game/Game.cpp
+    src/game/GameMemory.cpp
     src/game/GameAI.cpp
     src/game/Game_orders.cpp
     src/game/orders/OrderValidation.cpp
@@ -1308,6 +1313,7 @@ set(GLOB2_ANDROID_SOURCES
     src/ui/screens/ProblemReportScreen.cpp
     src/ui/DiscordCommunity.cpp
     src/map/Map.cpp
+    src/map/MapMemory.cpp
     src/map/TerrainProperties.cpp
     src/map/TerrainRegistry.cpp
     src/map/TerrainCatalog.cpp
@@ -1444,6 +1450,7 @@ set(GLOB2_ANDROID_SOURCES
     src/map/gradient/GradientRuntime.cpp
     src/map/gradient/BuildingGradientSearch.cpp
     src/map/gradient/MapRouting.cpp
+    src/map/gradient/MapRoutingMemory.cpp
     src/map/gradient/MapGradientArea.cpp
     src/map/gradient/MapGradientBuilding.cpp
     src/map/gradient/MapGradientChamfer.cpp
@@ -1725,6 +1732,7 @@ set(GLOB2_ANDROID_SOURCES
     libs/gag/src/ParallelPresentationWork.cpp
     libs/gag/src/ThreadSupport.cpp
     libs/gag/src/PerformanceTelemetry.cpp
+    libs/gag/src/ProcessMemory.cpp
     libs/gag/src/BackgroundFileWriter.cpp
     libs/gag/src/Sha1.cpp
     libs/gag/src/RenderBackend.cpp
@@ -2009,6 +2017,7 @@ set(GLOB2_IOS_SOURCES
     src/map/FertilityCalculator.cpp
     src/map/FertilityField.cpp
     src/game/Game.cpp
+    src/game/GameMemory.cpp
     src/game/GameAI.cpp
     src/game/Game_orders.cpp
     src/game/orders/OrderValidation.cpp
@@ -2144,6 +2153,7 @@ set(GLOB2_IOS_SOURCES
     src/ui/screens/ProblemReportScreen.cpp
     src/ui/DiscordCommunity.cpp
     src/map/Map.cpp
+    src/map/MapMemory.cpp
     src/map/TerrainProperties.cpp
     src/map/TerrainRegistry.cpp
     src/map/TerrainCatalog.cpp
@@ -2280,6 +2290,7 @@ set(GLOB2_IOS_SOURCES
     src/map/gradient/GradientRuntime.cpp
     src/map/gradient/BuildingGradientSearch.cpp
     src/map/gradient/MapRouting.cpp
+    src/map/gradient/MapRoutingMemory.cpp
     src/map/gradient/MapGradientArea.cpp
     src/map/gradient/MapGradientBuilding.cpp
     src/map/gradient/MapGradientChamfer.cpp
@@ -2566,6 +2577,7 @@ set(GLOB2_IOS_SOURCES
     libs/gag/src/ParallelPresentationWork.cpp
     libs/gag/src/ThreadSupport.cpp
     libs/gag/src/PerformanceTelemetry.cpp
+    libs/gag/src/ProcessMemory.cpp
     libs/gag/src/BackgroundFileWriter.cpp
     libs/gag/src/Sha1.cpp
     libs/gag/src/RenderBackend.cpp
@@ -3013,6 +3025,7 @@ set(GLOB2_WEB_SOURCES
     src/map/FertilityCalculator.cpp
     src/map/FertilityField.cpp
     src/game/Game.cpp
+    src/game/GameMemory.cpp
     src/game/GameAI.cpp
     src/game/Game_orders.cpp
     src/game/orders/OrderValidation.cpp
@@ -3149,6 +3162,7 @@ set(GLOB2_WEB_SOURCES
     src/ui/screens/ProblemReportScreen.cpp
     src/ui/DiscordCommunity.cpp
     src/map/Map.cpp
+    src/map/MapMemory.cpp
     src/map/TerrainProperties.cpp
     src/map/TerrainRegistry.cpp
     src/map/TerrainCatalog.cpp
@@ -3285,6 +3299,7 @@ set(GLOB2_WEB_SOURCES
     src/map/gradient/GradientRuntime.cpp
     src/map/gradient/BuildingGradientSearch.cpp
     src/map/gradient/MapRouting.cpp
+    src/map/gradient/MapRoutingMemory.cpp
     src/map/gradient/MapGradientArea.cpp
     src/map/gradient/MapGradientBuilding.cpp
     src/map/gradient/MapGradientChamfer.cpp
@@ -3558,6 +3573,7 @@ set(GLOB2_WEB_SOURCES
     libs/gag/src/ParallelPresentationWork.cpp
     libs/gag/src/ThreadSupport.cpp
     libs/gag/src/PerformanceTelemetry.cpp
+    libs/gag/src/ProcessMemory.cpp
     libs/gag/src/BackgroundFileWriter.cpp
     libs/gag/src/Sha1.cpp
     libs/gag/src/RenderBackend.cpp
@@ -3930,6 +3946,7 @@ set(GLOB2_MAP_SOURCES
     src/common/ExperimentalFeatures.cpp
     src/common/ComputeThreads.cpp
     src/map/Map.cpp
+    src/map/MapMemory.cpp
     src/map/TerrainProperties.cpp
     src/map/TerrainRegistry.cpp
     src/map/TerrainCatalog.cpp
@@ -3939,6 +3956,7 @@ set(GLOB2_MAP_SOURCES
     src/map/gradient/GradientRuntime.cpp
     src/map/gradient/BuildingGradientSearch.cpp
     src/map/gradient/MapRouting.cpp
+    src/map/gradient/MapRoutingMemory.cpp
     src/map/gradient/MapGradientArea.cpp
     src/map/gradient/MapGradientBuilding.cpp
     src/map/gradient/MapGradientChamfer.cpp
@@ -4116,6 +4134,7 @@ set(GLOB2_SIM_SOURCES
     src/game/Bullet.cpp
     src/game/rules/CustomGameRules.cpp
     src/game/Game.cpp
+    src/game/GameMemory.cpp
     src/game/GameAI.cpp
     src/game/Game_orders.cpp
     src/game/orders/OrderValidation.cpp

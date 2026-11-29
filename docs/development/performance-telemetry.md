@@ -59,7 +59,7 @@ using gameplay RNG. This spreads sampling across periodic callers, but does not 
 estimate statistically unbiased for every workload.
 
 Each scope retains fixed-size online moments: count, integer total/maximum, mean, M2,
-and an integer duration histogram.
+and an integer histogram (layout below).
 There is no event log, per-event allocation, string lookup, or sorting. Nesting is bounded at
 64 timed scopes; player attribution retains at most 128 controller generations per session.
 Overflow reports dropped records/samples and continues the game normally.
@@ -354,12 +354,17 @@ CPU export fields remain unavailable (`cpu_samples=0`, CPU durations `na`), and
 descriptors identify `cpu_source=unavailable`; wall durations are never labelled CPU
 time. Existing explicitly requested diagnostic profilers retain their own contracts.
 
-The live sidebar provides session-wide TPS, tick duration and wait frequency, with
+The live sidebar provides session-wide TPS, tick duration and wait frequency, the
+latest process memory footprint and its unattributed part (in MiB or GiB), with
 **Open performance charts** opening a dedicated responsive dialog. That dialog and
 the results screen share a curated dashboard: achieved/requested TPS, mean/p95 tick
 duration and budget, exposed waits per advancing tick, affected ticks and overruns,
-frame intervals and budget, jitter, and CPU-side rendering wall time versus sampled
-GPU execution. Two columns collapse to one on small screens or larger text. The
+frame intervals and budget, jitter, CPU-side rendering wall time versus sampled
+GPU execution, process memory (footprint, attributed, unattributed) and where memory
+goes (map, claims, gradients, pathfinding, units, buildings, teams, snapshots,
+sprites, GPU and terrain; groups sum their `memory.*` owners, and owners without data
+in the shown range are hidden). Byte metrics are plotted in MiB, and the explorer's
+Memory category defaults to the maximum. Two columns collapse to one on small screens or larger text. The
 whole-session/last-five-game-minutes range applies to every chart and task-cost row;
 hover or tap selects one logical game time across charts; **Follow latest interval**
 clears that selection. Readouts explicitly identify latest versus selected intervals.
@@ -384,7 +389,7 @@ Inclusive wall scopes overlap; do not sum parents and children. Exclusive wall
 views require complete child coverage.
 
 Windows close after 512 ticks or one second, on execution-mode changes, and at
-finalization. A fixed history allocation of at most 12 MiB preserves the entire
+finalization. A history allocated once per session preserves the entire
 session by merging the adjacent windows with the finest combined coverage, breaking
 ties by age. Retained windows occupy stationary slots: compaction moves only small
 logical-order indices and reuses the merged-away slot. Capture copies the current
@@ -395,7 +400,7 @@ modes. Window `boundaries` is a bit mask: 1 renderer/device generation change,
 elapsed time, not proof that the application was backgrounded. The 64 slowest owner ticks retain wall cost, required-join costs and phase
 deltas (orders, units, buildings, map, statistics, AI, world capture, checksums).
 The owner collector, simulation mailbox, simulation collector, shared worker sink,
-executor summaries and causal sidecars fit the remaining 4 MiB allowance, including
+executor summaries and causal sidecars fit a further 4 MiB allowance, including
 the retained decorative menu executor and bounded chart/GPU presentation storage.
 Timing banks are allocated before workers start: the serial menu needs only one,
 while the foreground executor reserves banks for its configured participants.
@@ -466,7 +471,9 @@ submission/presentation/capture wall time, capture completions, latency,
 and drops. Tracked resource memory is not total GPU/driver memory. Legacy OpenGL has
 no render device: there the gauge is the renderer's tracked texture and render-target
 bytes, and each second a `GLOB2_RENDER_MEMORY` record lists them by owner with the
-decoded pixels held in memory ([renderer memory](rendering-benchmarks.md#renderer-memory)). Frame intervals
+decoded pixels held in memory ([renderer memory](rendering-benchmarks.md#renderer-memory)).
+Device renderers write the same record, with the device's resource bytes;
+`GLOB2_RENDER_MEMORY_MS` writes it on any renderer without the rest of the telemetry. Frame intervals
 and consecutive interval changes describe presentation returns, not display scanout.
 Headless sessions do not fabricate rendering measurements. Capture latency is a
 frame-level counter delta: its mean divides accumulated latency by completed
@@ -488,14 +495,180 @@ bounds each sample to 32 render passes; larger samples are marked invalid rather
 than reporting a truncated duration. Late results update the original retained
 window by timestamp, including a compacted window.
 
-### Performance export version 2
+### History budget
 
-Existing `GLOB2_PERF_*` records and fields retain their meaning. Schema records add
-units, category, source and aggregation information. Duration samples add
-approximate histogram upper-bound percentiles and a quoted
-comma-separated integer histogram (bucket zero is zero; bucket n covers
-`[2^(n-1), 2^n-1]`). Counter/gauge scopes use `total_value`, `mean_value` and
-`max_value` with their declared units rather than pretending bytes are nanoseconds.
+The history's size follows the device tier (`DeviceProfile::perfHistoryMiB`): 8 MiB
+on Low, 16 MiB on Mid and 32 MiB on High, about 31, 62 and 124 windows with today's
+scopes. `DeviceProfile::initialize` selects it with
+`PerformanceTelemetry::selectHistoryBytes` before the first capture; headless tools
+that never call it use the 16 MiB default, and `GLOB2_PERF_HISTORY_MIB=<n>` overrides
+both. The first choice stands. A choice made after a history exists is logged and
+applies from the next `Collector::reset`, so that session keeps its size. A
+history holds at least 8 and at most 65,535 windows. A smaller budget means a coarser
+timeline across the whole session, never a shorter one: charts and readers use each
+window's start and end, never an assumed window count. `GLOB2_DEVICE_PROFILE` and the
+startup log record the tier's choice as `perf_history_mib`.
+
+### Histogram layout
+
+Every scope, whatever its unit, keeps 82 histogram slots (`histogram_layout=pow2_half_cap40`).
+Each power of two `[2^(b-1), 2^b)` splits at its midpoint into slot `2b` (lower half) and
+slot `2b+1` (upper half): boundaries run 16, 24, 32, 48, 64, 96, 128, and so on. Slot 0
+holds zero, slot 2 holds one, and slot 80 is the overflow slot for every value of
+`2^39` or more (about nine minutes in nanoseconds, 512 GiB in bytes); slots 1, 3 and 81
+stay empty. The lookup is one count-leading-zeros instruction and a shift.
+
+Percentiles (`p50_ns`, `p95_ns`, `p99_ns`, `p50_value`...) report the geometric middle
+of the slot holding the quantile: `2^(b-1)*sqrt(1.5)` for a lower half and
+`2^(b-1)*sqrt(3)` for an upper half, capped at the maximum, rounded and never below
+the slot's lower edge; the overflow slot reports the maximum. The worst-case error is
+about 22% and the typical error 6-7%. The `*_upper_ns` fields keep the previous
+meaning, the slot's upper edge capped at the maximum, for checks that need an "at
+most" bound.
+
+### Memory metrics
+
+Memory is measured beside the other metrics, as ordinary scopes under the `memory.`
+prefix and category. They live in the same history, exports and panel. Gauges are
+declared in `PerformanceScopes.inc` with `PERF_GAUGE(id, name, unit, role)`, which
+carries their unit and role. Their schema population is `memory_sample_gauge`. Once
+per captured window (at most a second or 512 ticks), `Collector::capture` takes one
+memory sample on the main thread, timed as the ns scope `memory.sample`:
+
+| Scope | Meaning |
+| --- | --- |
+| `memory.process.footprint` | What the OS charges the process: macOS/iOS `phys_footprint`, Windows private bytes, Linux and Android resident set (`/proc/self/statm`), browser wasm memory size |
+| `memory.process.peak` | Peak resident set (`getrusage`; Windows peak working set) |
+| `memory.process.heap_in_use` | Bytes the C allocator has handed out: glibc `mallinfo2` (`uordblks + hblkhd`), macOS `malloc_zone_statistics`, Android and browser `mallinfo` |
+| `memory.process.non_heap` | Footprint minus heap in use: thread stacks, mapped files, driver memory, allocator slack |
+| `memory.gpu.driver` | Per-process GPU memory from Linux DRM fdinfo (`drm-resident-*`, else `drm-memory-*`, one figure per DRM client) |
+| `memory.attributed` | Sum of the disjoint owners, plus GPU owners where the process total contains them |
+| `memory.unattributed` | Footprint minus attributed, clamped at zero |
+| `memory.unattributed.heap` | Heap in use minus the (heap) owners, clamped at zero: where leaks and forgotten caches show up |
+| `memory.unattributed_negative` | Count of samples where attributed exceeded the footprint, which signals double counting |
+| `memory.process.file_backed` | The resident file-backed and shared part of the footprint (Linux `statm`): the binary, libraries and mapped files. Counted as attributed non-heap memory |
+| `memory.telemetry` | The collector and its history |
+
+A platform that does not expose a figure records no value for it; absence is not
+zero. Readers in `libs/gag/src/ProcessMemory.cpp` are cheap enough to call every window.
+
+Owners report through a small registry: `registerMemorySource(source, context)` adds
+a function that fills a `MemoryTally` with Owner, Gpu and Subset gauges during the
+sample, and `unregisterMemorySource` removes it. Each `PERF_GAUGE` role states how a
+gauge enters the sums. **Owner** gauges are disjoint parts of the process total and
+are summed into `memory.attributed`. **Subset** gauges ("of which") are exported but
+never summed. **Gpu** gauges are device resources, added to `memory.attributed` only
+on unified memory (`GAGCore::ProcessMemory::gpuInProcess`: Android and Apple silicon by
+default, `GLOB2_PERF_MEMORY_GPU_IN_PROCESS=0|1` overrides). A wrong default shows up as
+`memory.unattributed_negative`. Sources run on the main thread and only read sizes:
+measurement never allocates in, changes or reorders what it measures, so it cannot
+affect the simulation. Data owned by other threads reaches a source as a published
+copy, never by reading live containers. Owner sizes are estimates of owned heap
+from container capacities; allocator overhead lands in `memory.unattributed`.
+
+#### Rendering owners
+
+The graphic context registers `GAGCore::RenderMemory::memorySource` when it is created,
+before any map view exists. The engine then registers the main view's terrain
+(`RenderMemoryReport::addTerrainMemory`). Together they report:
+
+| Scope | Role | What it counts |
+| --- | --- | --- |
+| `memory.render.sprites.native` | Owner | CPU pixels of native sprite frames, rotated originals and atlases (`Sprite::cpuMemory`) |
+| `memory.render.sprites.hd` | Owner | The same for HD frames and HD atlases |
+| `memory.render.team_colour` | Owner | Team-coloured copies: rotation maps and the dynamic team-colour cache |
+| `memory.render.surfaces_other` | Owner | Every other live drawable's pixels (`DrawableSurface::residentPixels` minus the sprite owners): menus, text, overview, minimap |
+| `memory.render.upload_staging` | Owner | Prepared upload pixels, mips and compressed blocks not yet released |
+| `memory.render.device_snapshots` | Owner | CPU restoration snapshots a presentation device's registry holds, without those sharing a frozen surface's pixels (counted with the surface) |
+| `memory.render.terrain` | Owner | Compositor sources, terrain page and base pixels, parked page pixels and masks |
+| `memory.render.gpu` | Gpu | The device's `resourceBytes` (the figure `render.resource_bytes` records each frame), else the tracked GPU bytes, plus direct terrain and portable textures without a device |
+
+The sprite split has no overlap: team-coloured copies are counted apart from the
+frames they came from. Terrain pages are drawables too, so the terrain source moves
+their pixels out of `memory.render.surfaces_other` with `MemoryTally::move`; it must
+register after the graphic context's source, which it does. The surface and sprite
+walks visit each live drawable once per sample, a few thousand on a loaded map.
+`render.resource_bytes` keeps its name, meaning and per-frame recording.
+
+#### Simulation owners
+
+`GameMemory::measure` (`src/game/GameMemory.cpp`) walks the game's containers between
+ticks on the thread that owns the game. With the simulation thread it runs about once a
+second after a tick and publishes a copy that `SimulationRunner::latestGameMemory` hands
+to the client's sample; the serial loop measures directly. It is timed as
+`memory.game_walk`. Every figure comes from sizes and capacities, never contents, and
+worker-owned job outputs are counted from owner-side queue lengths. A test runs a game
+with and without a measurement every tick and requires identical checksums.
+
+| Scope | What it counts |
+| --- | --- |
+| `memory.map.cells` | Resource, occupancy, area, listed-address, rule, vertex and script cells (`Map::memoryUsage`) |
+| `memory.map.visibility` | Discovery, fog of war, per-team explored areas, displayed views |
+| `memory.map.claims` | Per-team clearing claims and the material claims ledger |
+| `memory.map.growth` | Growth coverage, counts and buildings, and the growth cache |
+| `memory.map.stocks_sectors` | Resource stocks, sectors and their bullets, farm flood scratch |
+| `memory.gradients.material`, `.market`, `.areas` | Allocated per-team material, market and forbidden/guard/clear planes (`MapRouting::memoryUsage`) |
+| `memory.gradients.pools` | Idle building gradient buffers and recycled planes |
+| `memory.gradients.runtime_cache` | The material routing cache |
+| `memory.gradients.pipelines` | Queued and spare gradient jobs, destination planes, staged requests |
+| `memory.gradients.building` | Building route planes, their searches and retired shared leases |
+| `memory.gradients.other` | Terrain safety fields, overlay supplier lists, field costs |
+| `memory.pathfind` | Point search targets and workspace |
+| `memory.units` | Unit objects and the cargo store |
+| `memory.buildings` | Building objects and their unit, production and failure lists, gradients excluded |
+| `memory.teams.objects` | Team objects (without statistics), entity tables and building lists |
+| `memory.teams.stats` | `sizeof(TeamStats)` per team |
+| `memory.teams.stats_history` | `TeamStats::displayCapacityBytes()`: sample, end-of-game, win-probability, prestige and measurement histories |
+| `memory.snapshots` | The snapshot store's buffer pools (`Store::memoryMetrics().capacityBytes`) |
+| `memory.gradients.seed_caches` | Material seed caches that gradient workers own; each reports its size after seeding (`MemorySize::Tracked`), and the walk reads one atomic total |
+| `memory.ui.text` | Loaded translation tables (`StringTable::memoryBytes`), registered by the toolkit |
+
+Known gaps, which land in `memory.unattributed.heap`: AI implementations' own state
+(including QuickJS runtimes), replay and turn-session buffers, the hiring, turret and
+statistics pipelines, worker-owned A* and gradient workspaces, snapshot-held adopted
+planes and building seed templates. On a 256×256 four-AI headless game (castor and
+cortex, 20,000 ticks) coverage is about 81%, with about 19 MiB of unattributed heap.
+
+#### Coverage
+
+`tools/telemetry/memory_coverage.py RUN.txt [--skip-seconds 30] [--teams N] [--out DIR]`
+checks a run's memory samples against the coverage targets: attributed memory at
+least 90% of the footprint in 95% of samples and 80% in the worst, unattributed heap
+growing by less than 1% of the mean footprint (or 32 MiB) an hour, no
+`memory.unattributed_negative`, and no owner above 30% of attributed memory. It
+prints a Markdown table per session, with the top owners (and bytes per team with
+`--teams`), writes it and an owners-over-time PNG under `--out`, and exits 1 when a
+target is missed.
+
+#### Coverage
+
+`tools/telemetry/memory_coverage.py RUN.txt [--skip-seconds 30] [--teams N] [--out DIR]`
+checks a run's memory samples against the coverage targets: attributed memory at
+least 90% of the footprint in 95% of samples and 80% in the worst, unattributed heap
+growing by less than 1% of the mean footprint (or 32 MiB) an hour, no
+`memory.unattributed_negative`, and no owner above 30% of attributed memory. It
+prints a Markdown table per session, with the top owners (and bytes per team with
+`--teams`), writes it and an owners-over-time PNG under `--out`, and exits 1 when a
+target is missed.
+
+Headless `game run` exports these records only with `--telemetry team-timeline`,
+because structured headless commands clear `GLOB2_TEAM_TIMELINE` from the environment.
+
+### Performance export version 3
+
+Existing `GLOB2_PERF_*` records and fields retain their meaning, except that
+duration percentiles are now central estimates. Schema records (`schema_version=3`)
+add units, category, source and aggregation information, `histogram_layout` and
+`percentile=histogram_geometric_mid`; memory gauges add `memory_role`
+(`total`, `owner`, `gpu`, `subset`, `derived`). Duration samples add `p50_ns`/`p95_ns`/`p99_ns`,
+their `p50_upper_ns`/`p95_upper_ns`/`p99_upper_ns` upper bounds and a quoted
+comma-separated 82-slot histogram. Counter/gauge scopes use `total_value`, `mean_value`
+and `max_value` with their declared units rather than pretending bytes are nanoseconds,
+and add `p50_value`/`p95_value`/`p99_value` and the same histogram. Readers that index
+histogram slots read `histogram_layout`; schema records without it are version 2,
+whose 65 buckets are powers of two (bucket zero is zero; bucket n covers
+`[2^(n-1), 2^n-1]`) and whose percentiles are upper bounds. Windows merge slot by
+slot; one process uses one layout.
 Reserved CPU fields are unavailable in new wall-time records. Readers still preserve
 CPU fields in historical exports without reinterpreting them as wall time.
 

@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// PERF_SCOPE(id, name, stride): a duration in ns unless PerformanceTelemetry::unit says otherwise.
+// PERF_GAUGE(id, name, unit, role): a gauge sampled once per window with its unit and
+// memory role (see PerformanceTelemetry::MemoryRole). Includers that only define
+// PERF_SCOPE see gauges as stride-1 scopes. Append new lines: ids index exports.
+#ifndef PERF_GAUGE
+#define PERF_GAUGE(id, name, unit, role) PERF_SCOPE(id, name, 1)
+#define PERF_GAUGE_DEFAULTED
+#endif
 PERF_SCOPE(Loop, "loop", 1)
 PERF_SCOPE(Work, "loop.work", 1)
 PERF_SCOPE(Tick, "simulation.tick", 1)
@@ -322,3 +330,50 @@ PERF_SCOPE(GraphicsOwner, "compute.roles.graphics_owner", 1)
 PERF_SCOPE(GraphicsWorker, "compute.roles.graphics_worker", 1)
 PERF_SCOPE(SceneOwner, "compute.roles.scene_owner", 1)
 PERF_SCOPE(SceneWorker, "compute.roles.scene_worker", 1)
+PERF_SCOPE(MemorySample, "memory.sample", 1)
+PERF_GAUGE(MemoryFootprint, "memory.process.footprint", bytes, Total)
+PERF_GAUGE(MemoryPeak, "memory.process.peak", bytes, Total)
+PERF_GAUGE(MemoryHeapInUse, "memory.process.heap_in_use", bytes, Total)
+PERF_GAUGE(MemoryNonHeap, "memory.process.non_heap", bytes, Derived)
+PERF_GAUGE(MemoryGPUDriver, "memory.gpu.driver", bytes, Total)
+PERF_GAUGE(MemoryAttributed, "memory.attributed", bytes, Derived)
+PERF_GAUGE(MemoryUnattributed, "memory.unattributed", bytes, Derived)
+PERF_GAUGE(MemoryUnattributedHeap, "memory.unattributed.heap", bytes, Derived)
+PERF_GAUGE(MemoryUnattributedNegative, "memory.unattributed_negative", count, Derived)
+PERF_GAUGE(MemoryTelemetry, "memory.telemetry", bytes, Owner)
+PERF_GAUGE(MemorySpritesNative, "memory.render.sprites.native", bytes, Owner)
+PERF_GAUGE(MemorySpritesHD, "memory.render.sprites.hd", bytes, Owner)
+PERF_GAUGE(MemoryTeamColour, "memory.render.team_colour", bytes, Owner)
+PERF_GAUGE(MemorySurfacesOther, "memory.render.surfaces_other", bytes, Owner)
+PERF_GAUGE(MemoryUploadStaging, "memory.render.upload_staging", bytes, Owner)
+PERF_GAUGE(MemoryDeviceSnapshots, "memory.render.device_snapshots", bytes, Owner)
+PERF_GAUGE(MemoryRenderTerrain, "memory.render.terrain", bytes, Owner)
+PERF_GAUGE(MemoryRenderGPU, "memory.render.gpu", bytes, Gpu)
+PERF_GAUGE(MemoryMapCells, "memory.map.cells", bytes, Owner)
+PERF_GAUGE(MemoryMapVisibility, "memory.map.visibility", bytes, Owner)
+PERF_GAUGE(MemoryMapClaims, "memory.map.claims", bytes, Owner)
+PERF_GAUGE(MemoryMapGrowth, "memory.map.growth", bytes, Owner)
+PERF_GAUGE(MemoryMapStocksSectors, "memory.map.stocks_sectors", bytes, Owner)
+PERF_GAUGE(MemoryGradientsMaterial, "memory.gradients.material", bytes, Owner)
+PERF_GAUGE(MemoryGradientsMarket, "memory.gradients.market", bytes, Owner)
+PERF_GAUGE(MemoryGradientsAreas, "memory.gradients.areas", bytes, Owner)
+PERF_GAUGE(MemoryGradientsPools, "memory.gradients.pools", bytes, Owner)
+PERF_GAUGE(MemoryGradientsRuntimeCache, "memory.gradients.runtime_cache", bytes, Owner)
+PERF_GAUGE(MemoryGradientsPipelines, "memory.gradients.pipelines", bytes, Owner)
+PERF_GAUGE(MemoryGradientsBuilding, "memory.gradients.building", bytes, Owner)
+PERF_GAUGE(MemoryGradientsOther, "memory.gradients.other", bytes, Owner)
+PERF_GAUGE(MemoryPathfind, "memory.pathfind", bytes, Owner)
+PERF_GAUGE(MemoryUnits, "memory.units", bytes, Owner)
+PERF_GAUGE(MemoryBuildings, "memory.buildings", bytes, Owner)
+PERF_GAUGE(MemoryTeamsObjects, "memory.teams.objects", bytes, Owner)
+PERF_GAUGE(MemoryTeamsStats, "memory.teams.stats", bytes, Owner)
+PERF_GAUGE(MemoryTeamsStatsHistory, "memory.teams.stats_history", bytes, Owner)
+PERF_GAUGE(MemorySnapshots, "memory.snapshots", bytes, Owner)
+PERF_SCOPE(MemoryGameWalk, "memory.game_walk", 1)
+PERF_GAUGE(MemoryFileBacked, "memory.process.file_backed", bytes, Total)
+PERF_GAUGE(MemoryUIText, "memory.ui.text", bytes, Owner)
+PERF_GAUGE(MemoryGradientsSeedCaches, "memory.gradients.seed_caches", bytes, Owner)
+#ifdef PERF_GAUGE_DEFAULTED
+#undef PERF_GAUGE
+#undef PERF_GAUGE_DEFAULTED
+#endif

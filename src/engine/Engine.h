@@ -33,7 +33,7 @@ class SimulationRunner;
 class ScenePreparation;
 namespace SimulationChecksum { class Pipeline; }
 struct SceneInputs;
-namespace PerformanceTelemetry { struct Collector; }
+namespace PerformanceTelemetry { struct Collector; struct MemoryTally; }
 class NetGame;
 namespace Turn { class TurnLockstepSession; }
 namespace Online { class OnlineMatchResult; }
@@ -69,6 +69,11 @@ public:
 	/// Whether the game ended on its own and showed its end-of-game dialog.
 	bool endOfGameShown() const;
 	std::vector<GAGGUI::ui::Host*> inspectionHosts() { return gui.inspectionHosts(); }
+	//! Performance-telemetry memory source: the main view's terrain (main thread).
+	static void renderMemory(void *engine, PerformanceTelemetry::MemoryTally &tally);
+	//! Performance-telemetry memory source: the simulation's owners (GameMemory),
+	//! published by the simulation thread or measured here in the serial loop.
+	static void gameMemory(void *engine, PerformanceTelemetry::MemoryTally &tally);
 	//! Constructor
 	Engine();
 	//! Destructor. Also finalizes globalContainer->replayWriter (which

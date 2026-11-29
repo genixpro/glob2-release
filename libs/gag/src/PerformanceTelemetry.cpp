@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <PerformanceTelemetry.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <mutex>
 #include <utility>
 #include <bit>
 #include <cstring>
+#include <iterator>
 #include <string_view>
 
 namespace PerformanceTelemetry
@@ -20,6 +24,33 @@ constexpr Descriptor descriptors[] = {
 #include <PerformanceScopes.inc>
 #undef PERF_SCOPE
 };
+// Gauges declare their unit and memory role with the metric; scopes leave them empty.
+constexpr const char *gaugeUnits[] = {
+#define PERF_SCOPE(id, name, stride) nullptr,
+#define PERF_GAUGE(id, name, unit, role) #unit,
+#include <PerformanceScopes.inc>
+#undef PERF_GAUGE
+#undef PERF_SCOPE
+};
+constexpr MemoryRole memoryRoles[] = {
+#define PERF_SCOPE(id, name, stride) MemoryRole::NotMemory,
+#define PERF_GAUGE(id, name, unit, role) MemoryRole::role,
+#include <PerformanceScopes.inc>
+#undef PERF_GAUGE
+#undef PERF_SCOPE
+};
+constexpr const char *memoryRoleNames[]{"none", "total", "owner", "gpu", "subset", "derived"};
+static_assert(std::size(gaugeUnits) == ScopeCount && std::size(memoryRoles) == ScopeCount);
+struct MemorySources
+{
+	std::mutex mutex;
+	std::array<std::pair<MemorySource, void *>, 16> entries{};
+};
+MemorySources &memorySources()
+{
+	static MemorySources sources;
+	return sources;
+}
 thread_local Scope *top = nullptr;
 unsigned index(Id id)
 {
@@ -45,6 +76,8 @@ const char *measurementPopulation(unsigned id)
 		return "presented_frame_counter_deltas";
 	if (Id(id) == Id::RenderDeferred || Id(id) == Id::SceneReused)
 		return "observed_frame_events";
+	if (gaugeUnits[id] && std::string_view(descriptors[id].name).starts_with("memory."))
+		return "memory_sample_gauge";
 	return "completed_operations";
 }
 void printBudget(std::ostream &out, const char *name, const Budget &b)
@@ -61,10 +94,23 @@ void printMetric(std::ostream &out, const Metric &m, unsigned stride, const char
 		out << " mean_ns=na stddev_ns=na max_ns=na total_ns=na self_ns=na";
 		return;
 	}
+	const auto histogram = [&]
+	{
+		out << " histogram=\"";
+		for (unsigned i = 0; i < m.time.histogram.size(); ++i)
+		{
+			if (i)
+				out << ',';
+			out << m.time.histogram[i];
+		}
+		out << "\"";
+	};
 	if (std::strcmp(units, "ns"))
 	{
 		out << " unit=" << units << " total_value=" << m.time.total << " mean_value=" << m.time.mean
-			<< " max_value=" << m.time.maximum;
+			<< " max_value=" << m.time.maximum << " p50_value=" << m.time.percentile(.5)
+			<< " p95_value=" << m.time.percentile(.95) << " p99_value=" << m.time.percentile(.99);
+		histogram();
 		return;
 	}
 	out << " mean_ns=" << m.time.mean
@@ -83,15 +129,10 @@ void printMetric(std::ostream &out, const Metric &m, unsigned stride, const char
 	else
 		out << "na";
 	out << " p50_ns=" << m.time.percentile(.5) << " p95_ns=" << m.time.percentile(.95)
-		<< " p99_ns=" << m.time.percentile(.99);
-	out << " histogram=\"";
-	for (unsigned i = 0; i < m.time.histogram.size(); ++i)
-	{
-		if (i)
-			out << ',';
-		out << m.time.histogram[i];
-	}
-	out << "\"";
+		<< " p99_ns=" << m.time.percentile(.99) << " p50_upper_ns=" << m.time.percentileUpper(.5)
+		<< " p95_upper_ns=" << m.time.percentileUpper(.95)
+		<< " p99_upper_ns=" << m.time.percentileUpper(.99);
+	histogram();
 	if (m.selfComplete && stride == 1 && m.calls == m.time.count)
 		out << " self_ns=" << m.self
 			<< " self_cpu_ns=" << (m.cpuSamples == m.time.count ? std::to_string(m.selfCPU) : "na");
@@ -109,8 +150,50 @@ const Descriptor &descriptor(unsigned id)
 {
 	return descriptors[id];
 }
+MemoryRole memoryRole(unsigned id)
+{
+	return id < ScopeCount ? memoryRoles[id] : MemoryRole::NotMemory;
+}
+void MemoryTally::set(Id scope, std::uint64_t value)
+{
+	bytes[unsigned(scope)] = value;
+	present[unsigned(scope)] = true;
+}
+void MemoryTally::add(Id scope, std::uint64_t value)
+{
+	bytes[unsigned(scope)] += value;
+	present[unsigned(scope)] = true;
+}
+void MemoryTally::move(Id from, Id to, std::uint64_t value)
+{
+	auto &source = bytes[unsigned(from)];
+	source -= std::min(source, value);
+	add(to, value);
+}
+bool registerMemorySource(MemorySource source, void *context)
+{
+	auto &sources = memorySources();
+	std::lock_guard lock(sources.mutex);
+	for (auto &entry : sources.entries)
+		if (!entry.first)
+		{
+			entry = {source, context};
+			return true;
+		}
+	return false;
+}
+void unregisterMemorySource(MemorySource source, void *context)
+{
+	auto &sources = memorySources();
+	std::lock_guard lock(sources.mutex);
+	for (auto &entry : sources.entries)
+		if (entry.first == source && entry.second == context)
+			entry = {};
+}
 const char *unit(unsigned id)
 {
+	if (gaugeUnits[id])
+		return gaugeUnits[id];
 	const std::string_view name(descriptors[id].name);
 	if (name.ends_with(".wait_tick") || name.ends_with(".incomplete_deadline") ||
 		Id(id) == Id::TickWaited)
@@ -150,27 +233,72 @@ const char *category(unsigned id)
 		return "ai";
 	if (name.starts_with("save."))
 		return "saves";
+	if (name.starts_with("memory."))
+		return "memory";
 	return "engine";
 }
 Collector::Collector() = default;
 Collector::~Collector() = default;
 Collector::Collector(Collector &&) noexcept = default;
 Collector &Collector::operator=(Collector &&) noexcept = default;
-std::uint64_t Moments::percentile(double fraction) const
+std::uint64_t slotLower(unsigned slot)
 {
-	if (!count)
+	const unsigned b = slot / 2;
+	if (b == 0)
 		return 0;
-	const auto target = std::uint64_t(std::ceil(std::clamp(fraction, 0.0, 1.0) * count));
+	if (b == 1)
+		return 1;
+	const auto base = std::uint64_t(1) << (b - 1);
+	if (b >= MaxPower)
+		return base;
+	return slot & 1 ? base + (base >> 1) : base;
+}
+std::uint64_t slotUpper(unsigned slot)
+{
+	const unsigned b = slot / 2;
+	if (b == 0)
+		return 0;
+	if (b == 1)
+		return 1;
+	if (b >= MaxPower)
+		return ~std::uint64_t(0);
+	const auto base = std::uint64_t(1) << (b - 1);
+	return slot & 1 ? 2 * base - 1 : base + (base >> 1) - 1;
+}
+unsigned Moments::percentileSlot(double fraction) const
+{
+	const auto target = std::max<std::uint64_t>(
+		1, std::uint64_t(std::ceil(std::clamp(fraction, 0.0, 1.0) * count)));
 	std::uint64_t sum = 0;
 	for (unsigned i = 0; i < histogram.size(); ++i)
 	{
 		sum += histogram[i];
-		if (sum >= std::max<std::uint64_t>(1, target))
-			return std::min(maximum, i == 64 ? ~std::uint64_t(0)
-									 : i     ? (std::uint64_t(1) << i) - 1
-											 : 0);
+		if (sum >= target)
+			return i;
 	}
-	return maximum;
+	return HistogramSlots - 1;
+}
+std::uint64_t Moments::percentile(double fraction) const
+{
+	if (!count)
+		return 0;
+	const unsigned slot = percentileSlot(fraction);
+	const unsigned b = slot / 2;
+	if (b >= MaxPower)
+		return maximum;
+	if (b < 2)
+		return std::min(maximum, slotLower(slot));
+	// Geometric middle: 2^(b-1)*sqrt(1.5) for the lower half, 2^(b-1)*sqrt(3) for the upper.
+	const double base = std::ldexp(1.0, int(b) - 1);
+	const auto middle = std::uint64_t(std::llround(base * (slot & 1 ? 1.7320508075688772
+																	 : 1.2247448713915890)));
+	return std::min(maximum, std::max(slotLower(slot), middle));
+}
+std::uint64_t Moments::percentileUpper(double fraction) const
+{
+	if (!count)
+		return 0;
+	return std::min(maximum, slotUpper(percentileSlot(fraction)));
 }
 void Window::merge(const Window &other)
 {
@@ -193,14 +321,78 @@ void Window::merge(const Window &other)
 	if (presentationBudgetNs != other.presentationBudgetNs)
 		presentationBudgetNs = 0;
 }
-History::History()
+namespace
 {
-	for (std::size_t i = 0; i < Capacity; ++i)
+struct HistoryChoice
+{
+	std::mutex mutex;
+	std::size_t selected = 0;
+};
+HistoryChoice &historyChoice()
+{
+	static HistoryChoice choice;
+	return choice;
+}
+std::atomic<unsigned> liveHistories{0};
+} // namespace
+bool selectHistoryBytes(std::size_t bytes)
+{
+	if (!bytes)
+		return false;
+	auto &choice = historyChoice();
+	std::lock_guard lock(choice.mutex);
+	if (choice.selected)
+		return false;
+	choice.selected = bytes;
+	if (liveHistories.load(std::memory_order_relaxed))
+	{
+		std::cerr << "Performance telemetry: history budget " << bytes / (1024 * 1024)
+				  << " MiB applies from the next session; the current history keeps its size\n";
+		return false;
+	}
+	return true;
+}
+std::size_t historyBytes()
+{
+	if (const char *value = std::getenv("GLOB2_PERF_HISTORY_MIB"))
+		if (const long mib = std::strtol(value, nullptr, 10); mib > 0)
+			return std::size_t(mib) * 1024 * 1024;
+	auto &choice = historyChoice();
+	std::lock_guard lock(choice.mutex);
+	return choice.selected ? choice.selected : DefaultHistoryBytes;
+}
+void resetHistorySelectionForTesting()
+{
+	auto &choice = historyChoice();
+	std::lock_guard lock(choice.mutex);
+	choice.selected = 0;
+}
+std::size_t historyCapacity(std::size_t bytes)
+{
+	const std::size_t fixed = sizeof(History);
+	const std::size_t perWindow = sizeof(Window) + sizeof(std::uint16_t);
+	const std::size_t windows = bytes > fixed ? (bytes - fixed) / perWindow : 0;
+	return std::clamp<std::size_t>(windows, 8, std::numeric_limits<std::uint16_t>::max());
+}
+History::History(std::size_t byteLimit)
+	: slots(historyCapacity(byteLimit)), order(slots.size())
+{
+	for (std::size_t i = 0; i < order.size(); ++i)
 		order[i] = std::uint16_t(i);
+	liveHistories.fetch_add(1, std::memory_order_relaxed);
+}
+History::~History()
+{
+	liveHistories.fetch_sub(1, std::memory_order_relaxed);
+}
+std::size_t History::bytes() const
+{
+	return sizeof(History) + slots.capacity() * sizeof(Window) +
+		   order.capacity() * sizeof(std::uint16_t);
 }
 Window &History::appendSlot()
 {
-	if (size == Capacity)
+	if (size == capacity())
 	{
 		// Merge the adjacent pair with the finest combined coverage. This
 		// preserves detail across the whole match instead of repeatedly folding
@@ -221,7 +413,8 @@ Window &History::appendSlot()
 			}
 		window(best).merge(window(best + 1));
 		const auto freed = order[best + 1];
-		std::move(order.begin() + best + 2, order.begin() + size, order.begin() + best + 1);
+		std::move(order.begin() + std::ptrdiff_t(best + 2), order.begin() + std::ptrdiff_t(size),
+				  order.begin() + std::ptrdiff_t(best + 1));
 		order[--size] = freed;
 	}
 	++revision;
@@ -230,7 +423,7 @@ Window &History::appendSlot()
 void Moments::add(std::uint64_t ns)
 {
 	++count;
-	++histogram[std::bit_width(ns)];
+	++histogram[histogramSlot(ns)];
 	total += ns;
 	maximum = std::max(maximum, ns);
 	const double delta = double(ns) - mean;
@@ -381,8 +574,12 @@ void Collector::reset()
 {
 	const auto next = session + 1;
 	const auto oldClock = clock;
+	const auto oldReader = memoryReader;
+	const bool oldSample = sampleMemory;
 	*this = Collector{};
 	clock = oldClock;
+	memoryReader = oldReader;
+	sampleMemory = oldSample;
 	session = next;
 	enabled = true;
 	output = std::getenv("GLOB2_TEAM_TIMELINE") != nullptr;
@@ -530,13 +727,19 @@ void Collector::describe(const std::string &metadata)
 	std::cout << "GLOB2_PERF_SESSION session=" << session << " clock=steady_elapsed unit=ns "
 			  << metadata << '\n';
 	for (unsigned i = 0; i < ScopeCount; ++i)
+	{
 		std::cout << "GLOB2_PERF_SCHEMA session=" << session << " scope=" << descriptors[i].name
 				  << " stride=" << descriptors[i].stride
-				  << " stddev=population schema_version=2 unit=" << unit(i)
+				  << " stddev=population schema_version=3 unit=" << unit(i)
 				  << " category=" << category(i) << " source=" << measurementSource(i)
 				  << " cpu_source=unavailable aggregation=inclusive "
-					 "percentile=histogram_upper_bound population="
-				  << measurementPopulation(i) << '\n';
+					 "histogram_layout=pow2_half_cap40 percentile=histogram_geometric_mid "
+					 "percentile_upper=histogram_upper_bound population="
+				  << measurementPopulation(i);
+		if (memoryRoles[i] != MemoryRole::NotMemory)
+			std::cout << " memory_role=" << memoryRoleNames[unsigned(memoryRoles[i])];
+		std::cout << '\n';
+	}
 }
 void Collector::write(std::ostream &out, const char *record, std::uint64_t tick, bool cumulative)
 {
@@ -604,7 +807,9 @@ void Collector::capture(std::uint64_t tick, bool force, bool final)
 		return;
 	const auto outputStart = clock();
 	if (!history)
-		history = std::make_unique<History>();
+		history = std::make_unique<History>(historyBytes());
+	if (sampleMemory)
+		recordMemory();
 	// Write into the retained slot directly: no large temporary or second copy.
 	auto &retained = history->appendSlot();
 	retained.tickStart = tickStart;
@@ -676,6 +881,69 @@ void Collector::capture(std::uint64_t tick, bool force, bool final)
 				std::cout << '\n';
 			}
 	}
+}
+void Collector::recordMemory()
+{
+	if (!enabled)
+		return;
+	const auto started = clock();
+	MemoryTally tally;
+	{
+		auto &sources = memorySources();
+		std::lock_guard lock(sources.mutex);
+		for (const auto &[source, context] : sources.entries)
+			if (source)
+				source(context, tally);
+	}
+	tally.add(Id::MemoryTelemetry, sizeof(Collector) + (history ? history->bytes() : 0));
+	std::uint64_t owners = 0, gpu = 0;
+	bool anyOwner = false;
+	for (unsigned i = 0; i < ScopeCount; ++i)
+	{
+		const auto role = memoryRoles[i];
+		if (!tally.present[i] || role == MemoryRole::NotMemory || role == MemoryRole::Total ||
+			role == MemoryRole::Derived)
+			continue;
+		record(Id(i), tally.bytes[i]);
+		if (role == MemoryRole::Owner)
+		{
+			owners += tally.bytes[i];
+			anyOwner = true;
+		}
+		else if (role == MemoryRole::Gpu)
+			gpu += tally.bytes[i];
+	}
+	const auto totals = memoryReader ? memoryReader() : GAGCore::ProcessMemory::Totals{};
+	// File-backed pages (code, libraries, mapped files) are known non-heap memory.
+	const std::uint64_t fileBacked = totals.fileBacked.value_or(0);
+	if (totals.fileBacked)
+		record(Id::MemoryFileBacked, fileBacked);
+	const auto attributed = owners + fileBacked + (GAGCore::ProcessMemory::gpuInProcess() ? gpu : 0);
+	if (totals.peak)
+		record(Id::MemoryPeak, *totals.peak);
+	if (totals.gpuDriver)
+		record(Id::MemoryGPUDriver, *totals.gpuDriver);
+	if (anyOwner || totals.footprint)
+		record(Id::MemoryAttributed, attributed);
+	if (totals.footprint)
+	{
+		const auto footprint = *totals.footprint;
+		record(Id::MemoryFootprint, footprint);
+		record(Id::MemoryUnattributed, footprint >= attributed ? footprint - attributed : 0);
+		// More attributed than the process holds: some owner is counted twice.
+		if (footprint < attributed)
+			record(Id::MemoryUnattributedNegative, 1);
+	}
+	if (totals.heapInUse)
+	{
+		const auto heap = *totals.heapInUse;
+		record(Id::MemoryHeapInUse, heap);
+		if (totals.footprint)
+			record(Id::MemoryNonHeap, *totals.footprint > heap ? *totals.footprint - heap : 0);
+		// Owners are heap memory; GPU resources are not.
+		record(Id::MemoryUnattributedHeap, heap >= owners ? heap - owners : 0);
+	}
+	record(Id::MemorySample, clock() - started);
 }
 Scope::Scope(Id scope, int actor) : id(scope), actorIndex(actor)
 {

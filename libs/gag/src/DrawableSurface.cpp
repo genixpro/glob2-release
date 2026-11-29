@@ -119,6 +119,13 @@ namespace GAGCore
         return result;
     }
 
+    void DrawableSurface::discardUploadPreparation()
+    {
+        std::vector<unsigned char>().swap(preparedUploadPixels);
+        std::vector<AssetImage::Mip>().swap(preparedMips);
+        preparedUploadRevision = 0;
+    }
+
     void DrawableSurface::adoptUploadPreparation(const AssetImage& image, bool exclusive)
     {
         if (exclusive) { preparedUploadPixels = std::move(image.uploadPixels); preparedMips = std::move(image.mips); }
@@ -176,8 +183,7 @@ namespace GAGCore
         hasOpaquePixels(); // Answered from the pixels one last time, then from the cache.
         releasedW = sdlsurface->w;
         releasedH = sdlsurface->h;
-        SDL_DestroySurface(sdlsurface);
-        sdlsurface = nullptr;
+        dropPixels();
         std::vector<unsigned char>().swap(preparedUploadPixels);
         std::vector<AssetImage::Mip>().swap(preparedMips);
         return true;
@@ -195,8 +201,7 @@ namespace GAGCore
         hasOpaquePixels(); // Answered from the pixels one last time, then from the cache.
         releasedW = sdlsurface->w;
         releasedH = sdlsurface->h;
-        SDL_DestroySurface(sdlsurface);
-        sdlsurface = nullptr;
+        dropPixels();
         std::vector<unsigned char>().swap(preparedUploadPixels);
         std::vector<AssetImage::Mip>().swap(preparedMips);
         releasedOnPortable = true;
@@ -222,8 +227,7 @@ namespace GAGCore
         hasOpaquePixels(); // Answered from the pixels one last time, then from the cache.
         releasedW = sdlsurface->w;
         releasedH = sdlsurface->h;
-        SDL_DestroySurface(sdlsurface);
-        sdlsurface = nullptr;
+        dropPixels();
         std::vector<unsigned char>().swap(preparedUploadPixels);
         std::vector<AssetImage::Mip>().swap(preparedMips);
         releasedOnDevice = true;
@@ -268,6 +272,69 @@ namespace GAGCore
             _gc->deviceRenderer->hasTexture(this, pixelRevision);
     }
 
+	namespace
+	{
+	// Lets a thawing owner take its frozen surface back without a copy when
+	// no snapshot shares it.
+	struct FrozenRelease
+	{
+		bool keep = false;
+		void operator()(SDL_Surface *surface) const { if (!keep) SDL_DestroySurface(surface); }
+	};
+	}
+
+	void DrawableSurface::freezePixels()
+	{
+		if (!sdlsurface || frozenSurface || this == _gc) return;
+		std::shared_ptr<SDL_Surface> owner(sdlsurface, FrozenRelease{});
+		publishFrozenSurface(owner);
+		frozenSurface = std::move(owner);
+	}
+
+	void DrawableSurface::thawPixels()
+	{
+		if (!frozenSurface) return;
+		withdrawFrozenSurface(sdlsurface);
+		if (frozenSurface.use_count() == 1)
+		{
+			// Nothing shares them: they are this surface's own again.
+			std::get_deleter<FrozenRelease>(frozenSurface)->keep = true;
+			frozenSurface.reset();
+			return;
+		}
+		// A snapshot still holds them for a frame or a restore: write a copy.
+		SDL_Surface *own = SDL_DuplicateSurface(sdlsurface);
+		if (!own) throw std::runtime_error(SDL_GetError());
+		frozenSurface.reset();
+		sdlsurface = own;
+		SDL_SetSurfaceClipRect(sdlsurface, &clipRect);
+	}
+
+	void DrawableSurface::dropPixels()
+	{
+		if (frozenSurface)
+		{
+			// Snapshots sharing them keep them; the last owner frees them.
+			withdrawFrozenSurface(sdlsurface);
+			frozenSurface.reset();
+		}
+		else if (sdlsurface)
+			SDL_DestroySurface(sdlsurface);
+		sdlsurface = nullptr;
+	}
+
+	namespace { std::atomic<std::uint64_t> frozenWrites{0}; }
+	std::uint64_t DrawableSurface::frozenPixelWrites() { return frozenWrites.load(std::memory_order_relaxed); }
+
+	void DrawableSurface::pixelsWrittenWhileFrozen()
+	{
+		frozenWrites.fetch_add(1, std::memory_order_relaxed);
+		// Every writer thaws before writing; marking frozen pixels means one
+		// wrote into pixels a snapshot may share.
+		assert(!"pixels written while frozen: call thawPixels() before writing");
+		thawPixels();
+	}
+
 	DrawableSurface *DrawableSurface::clone(void)
 	{
 		assert(sdlsurface);
@@ -286,7 +353,7 @@ namespace GAGCore
         // cache is keyed by this address and revision, so a surface later allocated at the same
         // address (every streamed terrain page of a whole-map render) would draw this one's pixels.
         if (_gc && _gc->offscreenPass && _gc->renderer) _gc->renderer->forget(this);
-		SDL_DestroySurface(sdlsurface);
+		dropPixels();
 		freeGPUTexture();
 	}
 
@@ -586,8 +653,7 @@ namespace GAGCore
 
 	void DrawableSurface::setRes(int w, int h)
 	{
-		if (sdlsurface)
-			SDL_DestroySurface(sdlsurface);
+		dropPixels();
 
 		sdlsurface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ARGB8888);
 		if (!sdlsurface) throw std::runtime_error(SDL_GetError());
@@ -644,7 +710,7 @@ namespace GAGCore
         if (!image) image = request.get();
         SDL_Surface *prepared = exclusive ? image->releaseSurface() : SDL_DuplicateSurface(image->surface);
         if (!prepared) return false;
-        SDL_DestroySurface(sdlsurface);
+        dropPixels();
         sdlsurface = prepared;
         setClipRect(); markPixelsChanged();
         adoptUploadPreparation(*image, exclusive);
@@ -655,6 +721,7 @@ namespace GAGCore
 
 	void DrawableSurface::shiftHSV(float hue, float sat, float lum)
 	{
+		thawPixels();
 		Uint32 *mem = (Uint32 *)sdlsurface->pixels;
 		for (size_t i = 0; i < static_cast<size_t>(sdlsurface->w * sdlsurface->h); i++)
 		{

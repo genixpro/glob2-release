@@ -1253,10 +1253,15 @@
       <caption xml:lang="th">คนงานขนข้าวสาลีไปยังโรงเตี๊ยมและรังที่คอยเลี้ยงและขยายอาณานิคม</caption>
     </screenshot>
     <screenshot>
-      <video container="webm" codec="vp9" width="1920" height="1080">https://raw.githubusercontent.com/Globulation2/glob2-marketing/87d7ea0d1e591739f1157dd3ec5506fe92adcae2/assets/storefront-v2/trailer/glob2-trailer-30s-1080p.webm</video>
+      <video container="webm" codec="vp9" width="1920" height="1080">https://raw.githubusercontent.com/Globulation2/glob2-marketing/ab0b2f973d17667882bd10b6cf36cc2cfc93a30c/assets/storefront/trailer/glob2-trailer-30s-1080p.webm</video>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.11.9.3" date="2026-11-29">
+      <description>
+        <p>Cuts renderer and simulation memory use by sharing frozen sprite pixels, bounding terrain snapshot work and dropping unused upload staging; fixes terrain showing the backdrop through explored land and atlas tile lookups on some GPUs; prefers SDL GPU on macOS; and shows memory in the performance panel.</p>
+      </description>
+    </release>
     <release version="0.11.9.2" date="2026-11-27">
       <description>
         <p>Upgrades the HD building artwork with sharper, more detailed upscaled art, and gives buildings and resources consistent ground shadows; reports a web portal's first match only after the player's first input; hides Play online in the Newgrounds and Game Jolt packages; and fixes the Windows build.</p>
