@@ -344,6 +344,33 @@ class RuntimeContinuationTest
     }
 
 public:
+    static void invalidBuildingOrder()
+    {
+        Game source(nullptr),target(nullptr);
+        setup(source);
+        setup(target);
+        auto& controller=runtime(source,0);
+        controller.getOrder();
+        AISharedRuntime::Runtime::OwnerObservationScope scope(controller);
+        controller.add_building_order(new AISharedRuntime::Construction::BuildingOrder(
+            AISharedRuntime::BuildingDemand::Feed, 1));
+        class InvalidDemandOutput : public BinaryOutputStream
+        {
+        public:
+            using BinaryOutputStream::BinaryOutputStream;
+            void writeUint32(Uint32 value, std::string_view name) override
+            {
+                BinaryOutputStream::writeUint32(
+                    name=="building_type" ? AISharedRuntime::BuildingDemand::Count : value, name);
+            }
+        };
+        auto* memory=new MemoryStreamBackend;
+        InvalidDemandOutput output(memory);
+        controller.save(&output);
+        BinaryInputStream input(new MemoryStreamBackend(memory->takeContents()));
+        CHECK_FALSE(runtime(target,0).load(&input,target.players[0],VERSION_MINOR));
+    }
+
     static void queuedTargetContinuation()
     {
         Game game(nullptr);setup(game);
@@ -647,9 +674,45 @@ public:
         terrainTravelContinuation();
         std::cout<<"Runtime gradient continuation: independent managers, binary/text fields, stale ages, queued work and invalid indices PASS\n";
     }
+    static void flagCornerWrap()
+    {
+        glob2test::HeadlessGame world(glob2test::GameOptions{.wDec=7,.hDec=7,.header=true});
+        auto* swarm=world.addBuilding("swarm",10,0);
+        auto* flag=world.addBuilding("warflag",35,0);
+        REQUIRE(swarm); REQUIRE(flag);
+        // The same corner an upgrade writes when the footprint crosses the edge.
+        swarm->posY=-1;
+        flag->posY=-1;
+        AISharedRuntime::Runtime runtime(nullptr, world.game.players[0]);
+        auto& registry=runtime.get_building_register();
+        registry.initiate();
+        registry.tick();
+        auto& flags=runtime.get_flag_map();
+        const int wrapped=world.game.map.getH()-1;
+        CHECK(flags.get_flag(10,-1)==NOGBID);
+        CHECK(flags.get_flag(35,-1)==flag->gid);
+        CHECK(flags.get_flag(35,wrapped)==flag->gid);
+        auto* memory = new MemoryStreamBackend;
+        BinaryOutputStream output(memory);
+        registry.save(&output);
+        output.flush();
+        BinaryInputStream input(new MemoryStreamBackend(memory->getBuffer(), memory->getPosition()));
+        input.seekFromStart(0);
+        REQUIRE(registry.load(&input, world.game.players[0], VERSION_MINOR));
+        flag->posY=0;
+        registry.tick();
+        CHECK(flags.get_flag(35,-1)==NOGBID);
+        CHECK(flags.get_flag(35,wrapped)==NOGBID);
+        CHECK(flags.get_flag(35,0)==flag->gid);
+    }
 };
 TEST_SUITE("RuntimeContinuation")
 {
+	TEST_CASE("runtime load respects a rejected building order")
+	{
+		glob2test::HeadlessGlobals globals;
+		RuntimeContinuationTest::invalidBuildingOrder();
+	}
 	TEST_CASE("gradient manager state survives binary and text round trips [save-format]")
 	{
 		glob2test::HeadlessGlobals globals;
@@ -844,4 +907,11 @@ TEST_CASE("static material fields invalidate on source edits and preserve contin
 {
     glob2test::HeadlessGlobals globals;
     RuntimeContinuationTest::staticMaterialSourceContinuation();
+}
+
+TEST_CASE("flag lookup follows a building corner around the torus" *
+          doctest::test_suite("RuntimeContinuation"))
+{
+    glob2test::HeadlessGlobals globals;
+    RuntimeContinuationTest::flagCornerWrap();
 }

@@ -124,12 +124,13 @@ bool AIWarrush::load(GAGCore::InputStream *stream, Player *player, Sint32 versio
     stream->readEnterSection(i);PendingRequest request;
     request.tick=stream->readUint32("tick");request.pollSequence=stream->readUint32("pollSequenceLow");request.pollSequence|=Uint64(stream->readUint32("pollSequenceHigh"))<<32;
     request.target.gid=stream->readUint16("gid");request.target.generation=stream->readUint32("generation");
+    if (!isSavedEntityGid(request.target.gid)) {stream->readLeaveSection(3);return false;}
     const Uint32 size=stream->readUint32("size");
     if(!size || size>65536) {stream->readLeaveSection(3);return false;}
     std::vector<Uint8> bytes(size);stream->read(bytes.data(),size,"order");
     request.order=Order::getOrder(bytes.data(),bytes.size(),versionMinor);stream->readLeaveSection();
     if(!request.order || (request.order->getOrderType()!=ORDER_CREATE && request.order->getOrderType()!=ORDER_MODIFY_BUILDING && request.order->getOrderType()!=ORDER_MODIFY_SWARM)
-     || (!request.target.empty() && Building::GIDtoTeam(request.target.gid)!=teamNumber)) {stream->readLeaveSection(2);return false;}
+     || (!request.target.empty() && (request.target.gid >= Building::MAX_COUNT * TEAM_MAX_COUNT || Building::GIDtoTeam(request.target.gid)!=teamNumber))) {stream->readLeaveSection(2);return false;}
     if(const auto* create=dynamic_cast<const OrderCreate*>(request.order.get()))
     if(create->teamNumber!=teamNumber || create->typeNum<0 || size_t(create->typeNum)>=game->buildingsTypes.size()) {stream->readLeaveSection(2);return false;}
    pendingRequests.push_back(std::move(request));

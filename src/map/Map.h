@@ -324,6 +324,13 @@ public:
 			heightExponent <= MAX_SUPPORTED_SIZE_EXPONENT;
 	}
 
+	// Legacy coordinates can sit outside the canonical torus. Leave room
+	// for those offsets and for signed footprint and pixel arithmetic.
+	static constexpr bool validSavedTileCoordinate(Sint32 coordinate)
+	{
+		return coordinate >= -32768 && coordinate <= 32767;
+	}
+
 	//! Map constructor
 	Map();
 	//! Map destructor
@@ -410,6 +417,18 @@ public:
 	int normalizeY(int y) const
 	{
 		return y & hMask;
+	}
+
+	bool containsX(int x) const { return x >= 0 && x < w; }
+	bool containsY(int y) const { return y >= 0 && y < h; }
+	// Attack targets and construction constraints may sit two laps off the torus.
+	bool nearX(int x) const { return w > 0 && x >= -2 * w && x < 3 * w; }
+	bool nearY(int y) const { return h > 0 && y >= -2 * h && y < 3 * h; }
+	// Same window when the loader does not yet know which map it belongs to.
+	static bool plausibleCoordinate(int value)
+	{
+		const int side = 1 << MAX_SUPPORTED_SIZE_EXPONENT;
+		return value >= -2 * side && value < 3 * side;
 	}
 
 	//! Set map to discovered state at position (x, y) for all teams in sharedVision (mask).

@@ -9,6 +9,7 @@
 
 #pragma once
 #include "OwnerRandom.h"
+#include "EntityReferences.h"
 
 #include <set>
 
@@ -271,6 +272,9 @@ public:
 	Sint32 checkSum() { return Uint32(lineSelector) ^ random.checksum(); }
 
 	void sendSpace() { receivedSpace=true; }
+	// Token reads from a save. An index past the statement vector is a missing
+	// token, not a wild read into the next heap object.
+	const SGSLToken& at(int index) const;
 	
 	
 private:
@@ -300,7 +304,7 @@ private:
 	void setAlliance(Game *game);
 	void summonUnits(Game *game);
 	void summonFlag(Game *game);
-	void destroyFlag();
+	void destroyFlag(Game *game);
 	bool waitConditionMet(Game *game);
 	bool areaContainsUnit(const Game *game, int &execLine) const;
 	int valueOfVariable(const Game *game, SGSLToken::TokenType type, int teamNumber, int level);
@@ -321,7 +325,7 @@ class Building;
 std::optional<int> mapAreaNumber(const Game *game, const std::string &name);
 
 typedef std::map<std::string, Area> AreaMap;
-typedef std::map<std::string, Building *> BuildingMap;
+using BuildingMap = std::map<std::string, BuildingRef>;
 
 class MapScriptSGSL
 {
@@ -392,6 +396,8 @@ private:
 	std::vector<Story> stories;
 
 	AreaMap areas;
+
+	bool decodeState(GAGCore::InputStream *stream, Game *game);
 
 	BuildingMap flags;
 };

@@ -89,7 +89,7 @@ bool Runtime::load(GAGCore::InputStream *stream, Player *player, Sint32 versionM
 	{
 		stream->readEnterSection(buildingIndex);
 		building_orders[buildingIndex]=std::shared_ptr<BuildingOrder>(new BuildingOrder);
-		building_orders[buildingIndex]->load(stream, player, versionMinor);
+		if (!building_orders[buildingIndex]->load(stream, player, versionMinor)) return false;
 		// A save from before the id was serialised leaves it at -1. Hand out a
 		// fresh registration rather than a sentinel: the id is used as a
 		// BuildingRegister map key and passed to AssignWorkers, so it has to be
@@ -123,7 +123,9 @@ bool Runtime::load(GAGCore::InputStream *stream, Player *player, Sint32 versionM
 	for(Uint32 startingBuildingIndex=0; startingBuildingIndex<startingBuildingSize; ++startingBuildingIndex)
 	{
 		stream->readEnterSection(startingBuildingIndex);
-		starting_buildings.insert(stream->readUint32("gid"));
+		const Uint32 gid=stream->readUint32("gid");
+		if (!isSavedEntityGid(gid)) return false;
+		starting_buildings.insert(gid);
 		stream->readLeaveSection();
 	}
 	stream->readLeaveSection();

@@ -102,7 +102,10 @@ capability/resource, numeric, continuation and cross-platform suites.
 OpenLibm compatibility aliases are removed so no system math symbol is exported.
 QuickJS also uses a fixed context hash seed, a deterministic 256-frame recursion
 limit, and lexical rejection of BigInt and async/await. Native operations charge
-linearly for receiver/argument container sizes before execution. Profile restrictions
+linearly for receiver/argument container sizes before execution. The interrupt
+handler accepts a unit count so known costs take one budget debit. Ordinary
+interpreter polls debit the same host counter directly. Generator exhaustion
+switches subsequent polls back to the handler to preserve the first failure. Profile restrictions
 are host/runtime policy. The map-generator host explicitly enables package-local
 static imports; dynamic imports, async/await and imports in existing AI/scenario
 hosts remain disabled. Never link quickjs-libc or expose the CLI's OS modules.
@@ -145,3 +148,7 @@ Half-number conversion and clamped integer rounding also avoid system math.
 The build checks interpreter, math and host conversion objects for unexpected
 platform numeric symbols. The operation inventory and trusted-code assumptions
 are maintained in [the scripting guide](../docs/scripting/javascript.md).
+
+## mldsa-native
+
+Portable C backend of [mldsa-native v2.1.0](https://github.com/pq-code-package/mldsa-native/tree/c9999d77599a9f0f0281ad745ad59a83f177b22c/mldsa). The import excludes optimized assembly. Glob2 selects the MIT license. Production builds enable only ML-DSA-87 verification; the relay test executable also builds the deterministic signing API in a separate namespace.

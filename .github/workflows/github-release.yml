@@ -371,6 +371,18 @@ jobs:
           sparse-checkout: tools/release/macos_keychain.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14.8'
+      - name: Install the pinned disk image tools before importing credentials
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/glob2-dmg-tools"
+          # Tags cut before the laid-out disk image carry no requirements and need none.
+          requirements=platforms/macos/dmg/requirements.txt
+          if [ -f "$requirements" ]; then
+            "$RUNNER_TEMP/glob2-dmg-tools/bin/pip" install --require-hashes --only-binary=:all: -r "$requirements"
+          fi
       - name: Import temporary Developer ID identity and notarization key
         env:
           P12: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
@@ -392,7 +404,7 @@ jobs:
           hdiutil attach "artifacts/unsigned/Glob2-$VERSION.dmg" -mountpoint "$RUNNER_TEMP/glob2-mount" -readonly -nobrowse
           ditto "$RUNNER_TEMP/glob2-mount/Glob2.app" artifacts/stage/Glob2.app
           hdiutil detach "$RUNNER_TEMP/glob2-mount"
-          python3 tools/release/sign_macos.py --app artifacts/stage/Glob2.app \
+          "$RUNNER_TEMP/glob2-dmg-tools/bin/python" tools/release/sign_macos.py --app artifacts/stage/Glob2.app \
             --output "artifacts/release-output/Glob2-$VERSION-macos-$ARCH.dmg" --architecture "$ARCH" \
             --identity "$IDENTITY" --keychain "$RUNNER_TEMP/glob2-signing.keychain-db" \
             --key "$RUNNER_TEMP/glob2-notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER"
@@ -510,8 +522,22 @@ jobs:
           pattern: signed-*
           merge-multiple: true
           path: artifacts/packages
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.23.0'
+      - name: Bind the package inventory to the tag and final bytes
+        env:
+          TAG: ${{ inputs.tag }}
+          SOURCE_COMMIT: ${{ needs.context.outputs.revision }}
+        run: python3 tools/release/stage_downloads.py --artifacts artifacts/packages --tag "$TAG" --source-commit "$SOURCE_COMMIT"
+      - name: Sign the package inventory
+        env:
+          RELEASE_MLDSA_PUBLIC_KEY: ${{ vars.RELEASE_MLDSA_PUBLIC_KEY }}
+          RELEASE_MLDSA_PRIVATE_KEY: ${{ secrets.RELEASE_MLDSA_PRIVATE_KEY }}
+        run: node tools/release/manifest_signature.mjs sign artifacts/packages/package-inventory.json artifacts/packages/package-inventory.json.sig
       - name: Stage immutable packages in a public-source draft release
         env:
+          RELEASE_MLDSA_PUBLIC_KEY: ${{ vars.RELEASE_MLDSA_PUBLIC_KEY }}
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_GH_TOKEN }}
           TAG: ${{ inputs.tag }}
           SOURCE_COMMIT: ${{ needs.context.outputs.revision }}

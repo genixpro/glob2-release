@@ -3,18 +3,35 @@
 
 #include <BinaryStream.h>
 
+#include <array>
+#include <cstring>
+#include <cmath>
+#include <stdexcept>
 #include <string>
-#include <valarray>
-#include <assert.h>
-// For htons/htonl
-#ifdef WIN32
-	#include <windows.h>
-#else
-	#include <netinet/in.h>
-#endif
+#include <SDL3/SDL_endian.h>
 
 namespace GAGCore
 {
+	namespace
+	{
+		using ScalarBytes = std::array<Uint8, 8>;
+
+		void checkScalarSize(size_t size)
+		{
+			if (size != 2 && size != 4 && size != 8)
+				throw std::ios_base::failure("Invalid binary scalar width");
+		}
+
+		template <class Word, class Convert>
+		void convertWord(Uint8* bytes, Convert convert)
+		{
+			Word word;
+			std::memcpy(&word, bytes, sizeof(word));
+			word = convert(word);
+			std::memcpy(bytes, &word, sizeof(word));
+		}
+	}
+
 	void BinaryOutputStream::write(const void *data, const size_t size, std::string_view name)
 	{
 		if(doingSHA1)
@@ -24,24 +41,20 @@ namespace GAGCore
 	
 	void BinaryOutputStream::writeEndianIndependent(const void *v, const size_t size, std::string_view name)
 	{
-		if (size==2)
-		{
-			*(Uint16 *)v = htons(*(Uint16 *)v);
-		}
-		else if (size==4)
-		{
-			*(Uint32 *)v = htonl(*(Uint32 *)v);
-		}
-		else if (size==8)
-		{
-			*(Uint32 *)v = htonl(*(Uint32 *)v);
-			*((Uint32 *)v+1) = htonl(*((Uint32 *)v+1));
-		}
+		checkScalarSize(size);
+		ScalarBytes bytes;
+		std::memcpy(bytes.data(), v, size);
+		if (size == 2)
+			convertWord<Uint16>(bytes.data(), [](Uint16 word) { return SDL_Swap16BE(word); });
 		else
-			assert(false);
-		if(doingSHA1)
-			SHA1Update(&sha1Context, (const Uint8*)v, size);
-		backend->write(v, size);
+		{
+			// Eight-byte scalars historically encode two words in storage order.
+			for (size_t offset = 0; offset < size; offset += sizeof(Uint32))
+				convertWord<Uint32>(bytes.data() + offset, [](Uint32 word) { return SDL_Swap32BE(word); });
+		}
+		if (doingSHA1)
+			SHA1Update(&sha1Context, bytes.data(), size);
+		backend->write(bytes.data(), size);
 	}
 
 	// Same bytes and hash as writeUint16 per value: sections are not stored.
@@ -83,10 +96,43 @@ namespace GAGCore
 		SHA1Final(sha1, &sha1Context);
 	}
 	
+	void BinaryInputStream::validateUntrusted()
+	{
+		untrusted = true;
+		checkedReads = true;
+	}
+
+	void BinaryInputStream::checkUint32(const std::string& name, Uint32 value) const
+	{
+		// The field name is supplied by the reader. Binary files do not store
+		// names; the check is on the value the engine is about to trust.
+		if (name == "implementitionID" && value > MaxSavedAIImplementation)
+			throw std::ios_base::failure("Saved AI implementation is not a known controller");
+		if ((name == "areasCount" || name == "flagsCount") && value > 65536u)
+			throw std::ios_base::failure("Oversized saved collection: " + name);
+	}
+
+	void BinaryInputStream::checkReal(const std::string& name, double value) const
+	{
+		if (!std::isfinite(value))
+			throw std::ios_base::failure("Non-finite saved number: " + name);
+	}
+
+	void BinaryInputStream::checkText(const std::string& name, const std::string& value) const
+	{
+		const bool script = name == "script" || name == "sourceCode";
+		const bool aiConfig = name == "values";
+		// SGSL compiles with c_str(), so a NUL hides the rest of the source from
+		// the parser while the saved program counter still addresses that parse.
+		// USL and JavaScript keep the bytes after the NUL. Reject the split.
+		if ((script || aiConfig) && value.find('\0') != std::string::npos)
+			throw std::ios_base::failure("Saved script contains an embedded NUL");
+	}
+
 	void BinaryInputStream::read(void *data, size_t size, const std::string name)
 	{
 		if (size == 0) return;
-		if (checkedReads)
+		if (checkedReads || untrusted)
 		{
 			if (!backend->readExact(data, size))
 				throw std::ios_base::failure("Incomplete binary field: " + name);
@@ -97,22 +143,17 @@ namespace GAGCore
 
 	void BinaryInputStream::readEndianIndependent(void *v, size_t size, const std::string name)
 	{
-		read(v, size, name);
-		if (size==2)
-		{
-			*(Uint16 *)v = ntohs(*(Uint16 *)v);
-		}
-		else if (size==4)
-		{
-			*(Uint32 *)v = ntohl(*(Uint32 *)v);
-		}
-		else if (size==8)
-		{
-			*(Uint32 *)v = ntohl(*(Uint32 *)v);
-			*((Uint32 *)v+1) = ntohl(*((Uint32 *)v+1));
-		}
+		checkScalarSize(size);
+		ScalarBytes bytes{};
+		read(bytes.data(), size, name);
+		if (size == 2)
+			convertWord<Uint16>(bytes.data(), [](Uint16 word) { return SDL_Swap16BE(word); });
 		else
-			assert(false);
+		{
+			for (size_t offset = 0; offset < size; offset += sizeof(Uint32))
+				convertWord<Uint32>(bytes.data() + offset, [](Uint32 word) { return SDL_Swap32BE(word); });
+		}
+		std::memcpy(v, bytes.data(), size);
 	}
 	
 	// Upper bound on any string written by writeText. Beyond this the bits on
@@ -134,11 +175,11 @@ namespace GAGCore
 			throw std::ios_base::failure("String "+name+" length > "+std::to_string(MAX_BINARY_STRING_LENGTH));
 		}
 
-		std::valarray<char> buffer(len+1);
-		read(&buffer[0], len, "");
-		buffer[len] = 0;
-
 		// Length-prefixed fields can contain zero bytes (for example password hashes).
-		return std::string(&buffer[0], len);
+		std::string value(len, '\0');
+		read(value.data(), value.size(), name);
+		if (untrusted)
+			checkText(name, value);
+		return value;
 	}
 }
