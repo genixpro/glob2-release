@@ -1,0 +1,106 @@
+name: Epic macOS candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Glob2 release tag with a signed Apple Silicon DMG
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: epic-macos-candidate
+  cancel-in-progress: false
+
+jobs:
+  upload-dev:
+    if: >-
+      github.repository == 'genixpro/glob2-release' &&
+      github.repository_id == 1397722696 &&
+      github.actor_id == 6193625 &&
+      github.triggering_actor == 'genixpro' &&
+      github.ref == 'refs/heads/master'
+    environment: epic-dev
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify and smoke-test the published Apple Silicon bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)+$ ]]
+          version="${TAG#v}"
+          asset="Glob2-$version-macos-arm64.dmg"
+          root="$RUNNER_TEMP/epic-mac"
+          mkdir -p "$root/build" "$root/mount"
+          release=$(gh api "repos/Globulation2/glob2/releases/tags/$TAG")
+          digest=$(jq -er --arg asset "$asset" '
+            select(.draft == false and .prerelease == false)
+            | [.assets[] | select(.name == $asset)]
+            | select(length == 1) | .[0].digest
+            | select(test("^sha256:[a-f0-9]{64}$")) | ltrimstr("sha256:")
+          ' <<< "$release")
+          gh release download "$TAG" -R Globulation2/glob2 -p "$asset" -D "$root"
+          printf '%s  %s\n' "$digest" "$root/$asset" | shasum -a 256 -c
+          hdiutil attach "$root/$asset" -readonly -nobrowse -mountpoint "$root/mount"
+          trap 'hdiutil detach "$root/mount"' EXIT
+          ditto "$root/mount/Glob2.app" "$root/build/Glob2.app"
+          app="$root/build/Glob2.app"
+          exe="$app/Contents/MacOS/glob2"
+          test "$(lipo -archs "$exe")" = arm64
+          codesign --verify --deep --strict "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx 'TeamIdentifier=CL2MNNYQX3'
+          spctl --assess --type execute -vv "$app"
+          build=$("$exe" info version --format json)
+          revision=$(jq -er --arg version "$version" '
+            select(.version == $version) | .revision | select(test("^[0-9a-f]{12,40}$"))
+          ' <<< "$build")
+          "$exe" info catalog --format json > "$root/catalog.json"
+          jq -e '.schema_version > 0' "$root/catalog.json" > /dev/null
+          printf 'EPIC_MAC_BUILD_VERSION=%s-mac-arm64-%s-%s-%s\n' \
+            "$version" "${revision:0:12}" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Download and verify pinned BuildPatchTool
+        env:
+          BPT_SHA256: ${{ vars.EPIC_BPT_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$BPT_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
+          root="$RUNNER_TEMP/epic-mac"
+          curl --fail --location --silent --show-error \
+            'https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/BuildPatchTool.zip' \
+            --output "$root/BuildPatchTool.zip"
+          printf '%s  %s\n' "$BPT_SHA256" "$root/BuildPatchTool.zip" | shasum -a 256 -c
+          unzip -q "$root/BuildPatchTool.zip" -d "$root/bpt"
+
+      - name: Upload the Mac binary to Epic Dev
+        env:
+          EPIC_ORGANIZATION_ID: ${{ vars.EPIC_ORGANIZATION_ID }}
+          EPIC_PRODUCT_ID: ${{ vars.EPIC_PRODUCT_ID }}
+          EPIC_PC_ARTIFACT_ID: ${{ vars.EPIC_WINDOWS_ARTIFACT_ID }}
+          EPIC_BPT_CLIENT_ID: ${{ vars.EPIC_BPT_CLIENT_ID }}
+          EPIC_BPT_CLIENT_SECRET: ${{ secrets.EPIC_BPT_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          : "${EPIC_ORGANIZATION_ID:?}" "${EPIC_PRODUCT_ID:?}" "${EPIC_PC_ARTIFACT_ID:?}"
+          : "${EPIC_BPT_CLIENT_ID:?}" "${EPIC_BPT_CLIENT_SECRET:?}"
+          root="$RUNNER_TEMP/epic-mac"
+          mkdir -p "$root/cloud"
+          # The PC artifact can hold separate binaries for Windows and Mac.
+          # UploadBinary leaves the Mac candidate inactive for launcher QA.
+          "$root/bpt/Engine/Binaries/Mac/BuildPatchTool" -mode=UploadBinary \
+            "-OrganizationId=$EPIC_ORGANIZATION_ID" "-ProductId=$EPIC_PRODUCT_ID" \
+            "-ArtifactId=$EPIC_PC_ARTIFACT_ID" "-ClientId=$EPIC_BPT_CLIENT_ID" \
+            -ClientSecretEnvVar=EPIC_BPT_CLIENT_SECRET "-BuildRoot=$root/build" \
+            "-CloudDir=$root/cloud" "-BuildVersion=$EPIC_MAC_BUILD_VERSION" \
+            -AppLaunch=Glob2.app/Contents/MacOS/glob2 -AppArgs=
+          printf 'Uploaded Epic Dev candidate `%s`. Select Mac in Dev for launcher testing.\n' \
+            "$EPIC_MAC_BUILD_VERSION" >> "$GITHUB_STEP_SUMMARY"
