@@ -296,6 +296,7 @@ CLIENT_SOURCES = (
     'online/screens/OnlineGeneratorsScreen.cpp',
     'online/screens/BuildingLibraryScreen.cpp',
     'net/lan/screens/LANMenuScreen.cpp',
+    'game/screens/LandscapeGallery.cpp',
     'game/screens/LandscapePickerScreen.cpp',
     'map/preview/LandscapePreviewer.cpp',
     'game/screens/StartQualityScreen.cpp',
@@ -347,6 +348,9 @@ CLIENT_SOURCES = (
     'map/generator/generators/TidalFlatsGenerator.cpp',
     'map/generator/generators/UniformGenerator.cpp',
     'map/generator/generators/WatershedGenerator.cpp',
+    'map/generator/generators/TwinShoresGenerator.cpp',
+    'map/generator/generators/FreeCitiesGenerator.cpp',
+    'map/generator/generators/RiftCountryGenerator.cpp',
     'map/generator/generators/LastTreelineGenerator.cpp',
     'map/generator/generators/BastionKeysGenerator.cpp',
     'map/generator/generators/DrownedForestGenerator.cpp',
@@ -366,6 +370,7 @@ CLIENT_SOURCES = (
     'map/generator/generators/KarstTowersGenerator.cpp',
     'map/generator/generators/HoneycombIsleGenerator.cpp',
     'map/generator/generators/EmojiGenerator.cpp',
+    'map/generator/generators/EmojiGlyphs.cpp',
     'map/generator/generators/BraidedRiverGenerator.cpp',
     'map/generator/generators/FortsGenerator.cpp',
     'map/generator/generators/BraidedDeltaGenerator.cpp',
@@ -384,6 +389,7 @@ CLIENT_SOURCES = (
     'map/generator/generators/LavaShieldGenerator.cpp',
     'map/generator/generators/AnthillGenerator.cpp',
     'map/generator/generators/OldTownGenerator.cpp',
+    'map/generator/generators/SunkenQuarterGenerator.cpp',
     'map/generator/generators/PolderGenerator.cpp',
     'map/generator/generators/CanalsGenerator.cpp',
     'map/generator/generators/OldGrowthGenerator.cpp',
@@ -405,12 +411,29 @@ CLIENT_SOURCES = (
     'map/generator/shared/WalkBandStarts.cpp',
     'map/generator/shared/Walls.cpp',
     'map/generator/shared/Rock.cpp',
+    'map/generator/shared/Relief.cpp',
     'map/generator/shared/HeightFieldLooks.cpp',
     'map/generator/shared/Climates.cpp',
     'map/generator/shared/Farmland.cpp',
     'map/generator/shared/Towers.cpp',
     'map/generator/shared/WorldAtlas.cpp',
     'map/generator/shared/WorldAtlasData.cpp',
+    'map/generator/shared/WorldAtlasDataAfrica.cpp',
+    'map/generator/shared/WorldAtlasDataAsia.cpp',
+    'map/generator/shared/WorldAtlasDataEurope.cpp',
+    'map/generator/shared/WorldAtlasDataNorthAmerica.cpp',
+    'map/generator/shared/WorldAtlasDataOceania.cpp',
+    'map/generator/shared/WorldAtlasDataSouthAmerica.cpp',
+    'map/generator/shared/WorldAtlasDataBritishIsles.cpp',
+    'map/generator/shared/WorldAtlasDataIndia.cpp',
+    'map/generator/shared/WorldAtlasDataCentralAmerica.cpp',
+    'map/generator/shared/WorldAtlasDataIberia.cpp',
+    'map/generator/shared/WorldAtlasDataJapan.cpp',
+    'map/generator/shared/WorldAtlasDataMalayArchipelago.cpp',
+    'map/generator/shared/WorldAtlasDataMediterranean.cpp',
+    'map/generator/shared/WorldAtlasDataMiddleEast.cpp',
+    'map/generator/shared/WorldAtlasDataNewZealand.cpp',
+    'map/generator/shared/WorldAtlasDataScandinavia.cpp',
     'map/generator/shared/Raster.cpp',
     'map/generator/shared/Landmass.cpp',
     'map/generator/shared/Tessellation.cpp',
@@ -641,6 +664,8 @@ CLIENT_SOURCES = (
     'unit/UnitDisplacement.cpp',
     'unit/UnitGeometry.cpp',
     'unit/UnitMedical.cpp',
+    'unit/UnitExploration.cpp',
+    'unit/UnitFlagPatrol.cpp',
     'unit/UnitMovement.cpp',
     'unit/UnitMaterialClaims.cpp',
     'unit/UnitSerialization.cpp',
@@ -971,12 +996,14 @@ MOBILE_SOURCES = ('platforms/web/VoiceRecorder.cpp', 'platforms/mobile/MobilePat
                   'platforms/mobile/Documents.cpp', 'platforms/mobile/CertificateTrust.cpp',
                   'platforms/mobile/TemporaryFiles.cpp')
 ANDROID_SOURCES = ('platforms/mobile/android/Documents.cpp', 'platforms/mobile/android/CertificateTrust.cpp',
-                   'platforms/mobile/android/AgeSignal.cpp', 'platforms/mobile/android/CrashCapture.cpp')
+                   'platforms/mobile/android/AgeSignal.cpp', 'platforms/mobile/android/CrashCapture.cpp',
+                   'platforms/mobile/android/SignInPage.cpp')
 IOS_SOURCES = ('platforms/mobile/ios/SafeArea.mm', 'platforms/mobile/ios/Documents.mm',
                'platforms/mobile/ios/LaunchLinks.mm', 'platforms/mobile/ios/CertificateTrust.cpp',
-               'platforms/apple/CrashCapture.mm')
-# iOS compiles this one with automatic reference counting.
-IOS_ARC_SOURCES = ('platforms/mobile/ios/Documents.mm', 'platforms/apple/CrashCapture.mm')
+               'platforms/apple/CrashCapture.mm', 'libs/gag/src/AppleSignInPage.mm')
+# iOS compiles these with automatic reference counting.
+IOS_ARC_SOURCES = ('platforms/mobile/ios/Documents.mm', 'platforms/apple/CrashCapture.mm',
+                   'libs/gag/src/AppleSignInPage.mm')
 
 
 def mobile_sources(target):
@@ -1089,7 +1116,7 @@ def web_sources():
 
 
 # libgag sources only native macOS builds compile (Objective-C++).
-GAG_DARWIN_SOURCES = ('MacScrollMonitor.mm',)
+GAG_DARWIN_SOURCES = ('MacScrollMonitor.mm', 'AppleSignInPage.mm')
 
 # Runs USL scripts against libusl; built on request.
 USL_RUNNER_SOURCE = 'libs/usl/test/usl_runner.cpp'

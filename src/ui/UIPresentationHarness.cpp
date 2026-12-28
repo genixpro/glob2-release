@@ -114,6 +114,12 @@ std::vector<Fixture> fixtures()
 		 }},
 		{"settings", [](GAGGUI::ScreenStack &) { return std::make_unique<SettingsScreen>(); }},
 		{"custom-game", [](GAGGUI::ScreenStack &s) { return std::make_unique<CustomGameScreen>(s); }},
+		{"custom-game-customize", [](GAGGUI::ScreenStack &s)
+		 {
+			 auto lobby = std::make_unique<CustomGameScreen>(s);
+			 lobby->customize();
+			 return lobby;
+		 }},
 		{"custom-game-players", [](GAGGUI::ScreenStack &s)
 		 {
 			 auto lobby = std::make_unique<CustomGameScreen>(s);
@@ -471,6 +477,9 @@ void verify(UIScreen &screen, const std::string &label)
 	// Text never spills out of the control that measured it, at any text size.
 	ToolkitTextMeasurer measurer(screen.theme(), p.touch, p.textUnit);
 	glob2test::RecordingCanvas canvas(p.viewport.size(), measurer);
+	// A focused control's tooltip is an overlay that may cover its neighbours, and
+	// painting at tick 0 counts as past its delay.
+	host.dismissTooltip(host.focused());
 	host.paint(canvas, 0);
 	const auto spill = glob2test::textSpill(canvas, interactive,
 											[&](Node &node) { return visibleRect(*host.root(), node); });

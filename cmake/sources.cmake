@@ -298,6 +298,7 @@ set(GLOB2_CLIENT_SOURCES
     src/online/screens/OnlineGeneratorsScreen.cpp
     src/online/screens/BuildingLibraryScreen.cpp
     src/net/lan/screens/LANMenuScreen.cpp
+    src/game/screens/LandscapeGallery.cpp
     src/game/screens/LandscapePickerScreen.cpp
     src/map/preview/LandscapePreviewer.cpp
     src/game/screens/StartQualityScreen.cpp
@@ -349,6 +350,9 @@ set(GLOB2_CLIENT_SOURCES
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/UniformGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -368,6 +372,7 @@ set(GLOB2_CLIENT_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/FortsGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
@@ -386,6 +391,7 @@ set(GLOB2_CLIENT_SOURCES
     src/map/generator/generators/LavaShieldGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp
@@ -407,12 +413,29 @@ set(GLOB2_CLIENT_SOURCES
     src/map/generator/shared/WalkBandStarts.cpp
     src/map/generator/shared/Walls.cpp
     src/map/generator/shared/Rock.cpp
+    src/map/generator/shared/Relief.cpp
     src/map/generator/shared/HeightFieldLooks.cpp
     src/map/generator/shared/Climates.cpp
     src/map/generator/shared/Farmland.cpp
     src/map/generator/shared/Towers.cpp
     src/map/generator/shared/WorldAtlas.cpp
     src/map/generator/shared/WorldAtlasData.cpp
+    src/map/generator/shared/WorldAtlasDataAfrica.cpp
+    src/map/generator/shared/WorldAtlasDataAsia.cpp
+    src/map/generator/shared/WorldAtlasDataEurope.cpp
+    src/map/generator/shared/WorldAtlasDataNorthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataOceania.cpp
+    src/map/generator/shared/WorldAtlasDataSouthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataBritishIsles.cpp
+    src/map/generator/shared/WorldAtlasDataIndia.cpp
+    src/map/generator/shared/WorldAtlasDataCentralAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataIberia.cpp
+    src/map/generator/shared/WorldAtlasDataJapan.cpp
+    src/map/generator/shared/WorldAtlasDataMalayArchipelago.cpp
+    src/map/generator/shared/WorldAtlasDataMediterranean.cpp
+    src/map/generator/shared/WorldAtlasDataMiddleEast.cpp
+    src/map/generator/shared/WorldAtlasDataNewZealand.cpp
+    src/map/generator/shared/WorldAtlasDataScandinavia.cpp
     src/map/generator/shared/Raster.cpp
     src/map/generator/shared/Landmass.cpp
     src/map/generator/shared/Tessellation.cpp
@@ -643,6 +666,8 @@ set(GLOB2_CLIENT_SOURCES
     src/unit/UnitDisplacement.cpp
     src/unit/UnitGeometry.cpp
     src/unit/UnitMedical.cpp
+    src/unit/UnitExploration.cpp
+    src/unit/UnitFlagPatrol.cpp
     src/unit/UnitMovement.cpp
     src/unit/UnitMaterialClaims.cpp
     src/unit/UnitSerialization.cpp
@@ -752,6 +777,9 @@ set(GLOB2_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/UniformGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -771,6 +799,7 @@ set(GLOB2_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/FortsGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
@@ -789,6 +818,7 @@ set(GLOB2_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/LavaShieldGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp
@@ -810,12 +840,29 @@ set(GLOB2_STRICT_NUMERIC_SOURCES
     src/map/generator/shared/WalkBandStarts.cpp
     src/map/generator/shared/Walls.cpp
     src/map/generator/shared/Rock.cpp
+    src/map/generator/shared/Relief.cpp
     src/map/generator/shared/HeightFieldLooks.cpp
     src/map/generator/shared/Climates.cpp
     src/map/generator/shared/Farmland.cpp
     src/map/generator/shared/Towers.cpp
     src/map/generator/shared/WorldAtlas.cpp
     src/map/generator/shared/WorldAtlasData.cpp
+    src/map/generator/shared/WorldAtlasDataAfrica.cpp
+    src/map/generator/shared/WorldAtlasDataAsia.cpp
+    src/map/generator/shared/WorldAtlasDataEurope.cpp
+    src/map/generator/shared/WorldAtlasDataNorthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataOceania.cpp
+    src/map/generator/shared/WorldAtlasDataSouthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataBritishIsles.cpp
+    src/map/generator/shared/WorldAtlasDataIndia.cpp
+    src/map/generator/shared/WorldAtlasDataCentralAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataIberia.cpp
+    src/map/generator/shared/WorldAtlasDataJapan.cpp
+    src/map/generator/shared/WorldAtlasDataMalayArchipelago.cpp
+    src/map/generator/shared/WorldAtlasDataMediterranean.cpp
+    src/map/generator/shared/WorldAtlasDataMiddleEast.cpp
+    src/map/generator/shared/WorldAtlasDataNewZealand.cpp
+    src/map/generator/shared/WorldAtlasDataScandinavia.cpp
     src/map/generator/shared/Raster.cpp
     src/map/generator/shared/Landmass.cpp
     src/map/generator/shared/Tessellation.cpp
@@ -1308,6 +1355,7 @@ set(GLOB2_ANDROID_SOURCES
     src/online/screens/OnlineGeneratorsScreen.cpp
     src/online/screens/BuildingLibraryScreen.cpp
     src/net/lan/screens/LANMenuScreen.cpp
+    src/game/screens/LandscapeGallery.cpp
     src/game/screens/LandscapePickerScreen.cpp
     src/map/preview/LandscapePreviewer.cpp
     src/game/screens/StartQualityScreen.cpp
@@ -1359,6 +1407,9 @@ set(GLOB2_ANDROID_SOURCES
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/UniformGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -1378,6 +1429,7 @@ set(GLOB2_ANDROID_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/FortsGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
@@ -1396,6 +1448,7 @@ set(GLOB2_ANDROID_SOURCES
     src/map/generator/generators/LavaShieldGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp
@@ -1417,12 +1470,29 @@ set(GLOB2_ANDROID_SOURCES
     src/map/generator/shared/WalkBandStarts.cpp
     src/map/generator/shared/Walls.cpp
     src/map/generator/shared/Rock.cpp
+    src/map/generator/shared/Relief.cpp
     src/map/generator/shared/HeightFieldLooks.cpp
     src/map/generator/shared/Climates.cpp
     src/map/generator/shared/Farmland.cpp
     src/map/generator/shared/Towers.cpp
     src/map/generator/shared/WorldAtlas.cpp
     src/map/generator/shared/WorldAtlasData.cpp
+    src/map/generator/shared/WorldAtlasDataAfrica.cpp
+    src/map/generator/shared/WorldAtlasDataAsia.cpp
+    src/map/generator/shared/WorldAtlasDataEurope.cpp
+    src/map/generator/shared/WorldAtlasDataNorthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataOceania.cpp
+    src/map/generator/shared/WorldAtlasDataSouthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataBritishIsles.cpp
+    src/map/generator/shared/WorldAtlasDataIndia.cpp
+    src/map/generator/shared/WorldAtlasDataCentralAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataIberia.cpp
+    src/map/generator/shared/WorldAtlasDataJapan.cpp
+    src/map/generator/shared/WorldAtlasDataMalayArchipelago.cpp
+    src/map/generator/shared/WorldAtlasDataMediterranean.cpp
+    src/map/generator/shared/WorldAtlasDataMiddleEast.cpp
+    src/map/generator/shared/WorldAtlasDataNewZealand.cpp
+    src/map/generator/shared/WorldAtlasDataScandinavia.cpp
     src/map/generator/shared/Raster.cpp
     src/map/generator/shared/Landmass.cpp
     src/map/generator/shared/Tessellation.cpp
@@ -1653,6 +1723,8 @@ set(GLOB2_ANDROID_SOURCES
     src/unit/UnitDisplacement.cpp
     src/unit/UnitGeometry.cpp
     src/unit/UnitMedical.cpp
+    src/unit/UnitExploration.cpp
+    src/unit/UnitFlagPatrol.cpp
     src/unit/UnitMovement.cpp
     src/unit/UnitMaterialClaims.cpp
     src/unit/UnitSerialization.cpp
@@ -1851,6 +1923,7 @@ set(GLOB2_ANDROID_SOURCES
     platforms/mobile/android/CertificateTrust.cpp
     platforms/mobile/android/AgeSignal.cpp
     platforms/mobile/android/CrashCapture.cpp
+    platforms/mobile/android/SignInPage.cpp
 )
 
 # buildsys/sources.py mobile_sources("ios"): libglob2.a (cmake/mobile.cmake).
@@ -2149,6 +2222,7 @@ set(GLOB2_IOS_SOURCES
     src/online/screens/OnlineGeneratorsScreen.cpp
     src/online/screens/BuildingLibraryScreen.cpp
     src/net/lan/screens/LANMenuScreen.cpp
+    src/game/screens/LandscapeGallery.cpp
     src/game/screens/LandscapePickerScreen.cpp
     src/map/preview/LandscapePreviewer.cpp
     src/game/screens/StartQualityScreen.cpp
@@ -2200,6 +2274,9 @@ set(GLOB2_IOS_SOURCES
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/UniformGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -2219,6 +2296,7 @@ set(GLOB2_IOS_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/FortsGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
@@ -2237,6 +2315,7 @@ set(GLOB2_IOS_SOURCES
     src/map/generator/generators/LavaShieldGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp
@@ -2258,12 +2337,29 @@ set(GLOB2_IOS_SOURCES
     src/map/generator/shared/WalkBandStarts.cpp
     src/map/generator/shared/Walls.cpp
     src/map/generator/shared/Rock.cpp
+    src/map/generator/shared/Relief.cpp
     src/map/generator/shared/HeightFieldLooks.cpp
     src/map/generator/shared/Climates.cpp
     src/map/generator/shared/Farmland.cpp
     src/map/generator/shared/Towers.cpp
     src/map/generator/shared/WorldAtlas.cpp
     src/map/generator/shared/WorldAtlasData.cpp
+    src/map/generator/shared/WorldAtlasDataAfrica.cpp
+    src/map/generator/shared/WorldAtlasDataAsia.cpp
+    src/map/generator/shared/WorldAtlasDataEurope.cpp
+    src/map/generator/shared/WorldAtlasDataNorthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataOceania.cpp
+    src/map/generator/shared/WorldAtlasDataSouthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataBritishIsles.cpp
+    src/map/generator/shared/WorldAtlasDataIndia.cpp
+    src/map/generator/shared/WorldAtlasDataCentralAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataIberia.cpp
+    src/map/generator/shared/WorldAtlasDataJapan.cpp
+    src/map/generator/shared/WorldAtlasDataMalayArchipelago.cpp
+    src/map/generator/shared/WorldAtlasDataMediterranean.cpp
+    src/map/generator/shared/WorldAtlasDataMiddleEast.cpp
+    src/map/generator/shared/WorldAtlasDataNewZealand.cpp
+    src/map/generator/shared/WorldAtlasDataScandinavia.cpp
     src/map/generator/shared/Raster.cpp
     src/map/generator/shared/Landmass.cpp
     src/map/generator/shared/Tessellation.cpp
@@ -2494,6 +2590,8 @@ set(GLOB2_IOS_SOURCES
     src/unit/UnitDisplacement.cpp
     src/unit/UnitGeometry.cpp
     src/unit/UnitMedical.cpp
+    src/unit/UnitExploration.cpp
+    src/unit/UnitFlagPatrol.cpp
     src/unit/UnitMovement.cpp
     src/unit/UnitMaterialClaims.cpp
     src/unit/UnitSerialization.cpp
@@ -2566,6 +2664,7 @@ set(GLOB2_IOS_SOURCES
     platforms/mobile/ios/LaunchLinks.mm
     platforms/mobile/ios/CertificateTrust.cpp
     platforms/apple/CrashCapture.mm
+    libs/gag/src/AppleSignInPage.mm
     libs/gag/src/AssetLoader.cpp
     libs/gag/src/EtcpakSse41.cpp
     libs/gag/src/AstcEncoder.cpp
@@ -2699,6 +2798,7 @@ set(GLOB2_IOS_SOURCES
 set(GLOB2_IOS_ARC_SOURCES
     platforms/mobile/ios/Documents.mm
     platforms/apple/CrashCapture.mm
+    libs/gag/src/AppleSignInPage.mm
 )
 
 # Mobile sources compiled with GLOB2_STRICT_CXXFLAGS (javascript.strict_numeric_source).
@@ -2734,6 +2834,9 @@ set(GLOB2_MOBILE_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/UniformGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -2753,6 +2856,7 @@ set(GLOB2_MOBILE_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/FortsGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
@@ -2771,6 +2875,7 @@ set(GLOB2_MOBILE_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/LavaShieldGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp
@@ -2792,12 +2897,29 @@ set(GLOB2_MOBILE_STRICT_NUMERIC_SOURCES
     src/map/generator/shared/WalkBandStarts.cpp
     src/map/generator/shared/Walls.cpp
     src/map/generator/shared/Rock.cpp
+    src/map/generator/shared/Relief.cpp
     src/map/generator/shared/HeightFieldLooks.cpp
     src/map/generator/shared/Climates.cpp
     src/map/generator/shared/Farmland.cpp
     src/map/generator/shared/Towers.cpp
     src/map/generator/shared/WorldAtlas.cpp
     src/map/generator/shared/WorldAtlasData.cpp
+    src/map/generator/shared/WorldAtlasDataAfrica.cpp
+    src/map/generator/shared/WorldAtlasDataAsia.cpp
+    src/map/generator/shared/WorldAtlasDataEurope.cpp
+    src/map/generator/shared/WorldAtlasDataNorthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataOceania.cpp
+    src/map/generator/shared/WorldAtlasDataSouthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataBritishIsles.cpp
+    src/map/generator/shared/WorldAtlasDataIndia.cpp
+    src/map/generator/shared/WorldAtlasDataCentralAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataIberia.cpp
+    src/map/generator/shared/WorldAtlasDataJapan.cpp
+    src/map/generator/shared/WorldAtlasDataMalayArchipelago.cpp
+    src/map/generator/shared/WorldAtlasDataMediterranean.cpp
+    src/map/generator/shared/WorldAtlasDataMiddleEast.cpp
+    src/map/generator/shared/WorldAtlasDataNewZealand.cpp
+    src/map/generator/shared/WorldAtlasDataScandinavia.cpp
     src/map/generator/shared/Raster.cpp
     src/map/generator/shared/Landmass.cpp
     src/map/generator/shared/Tessellation.cpp
@@ -3159,6 +3281,7 @@ set(GLOB2_WEB_SOURCES
     src/online/screens/OnlineGeneratorsScreen.cpp
     src/online/screens/BuildingLibraryScreen.cpp
     src/net/lan/screens/LANMenuScreen.cpp
+    src/game/screens/LandscapeGallery.cpp
     src/game/screens/LandscapePickerScreen.cpp
     src/map/preview/LandscapePreviewer.cpp
     src/game/screens/StartQualityScreen.cpp
@@ -3210,6 +3333,9 @@ set(GLOB2_WEB_SOURCES
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/UniformGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -3229,6 +3355,7 @@ set(GLOB2_WEB_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/FortsGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
@@ -3247,6 +3374,7 @@ set(GLOB2_WEB_SOURCES
     src/map/generator/generators/LavaShieldGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp
@@ -3268,12 +3396,29 @@ set(GLOB2_WEB_SOURCES
     src/map/generator/shared/WalkBandStarts.cpp
     src/map/generator/shared/Walls.cpp
     src/map/generator/shared/Rock.cpp
+    src/map/generator/shared/Relief.cpp
     src/map/generator/shared/HeightFieldLooks.cpp
     src/map/generator/shared/Climates.cpp
     src/map/generator/shared/Farmland.cpp
     src/map/generator/shared/Towers.cpp
     src/map/generator/shared/WorldAtlas.cpp
     src/map/generator/shared/WorldAtlasData.cpp
+    src/map/generator/shared/WorldAtlasDataAfrica.cpp
+    src/map/generator/shared/WorldAtlasDataAsia.cpp
+    src/map/generator/shared/WorldAtlasDataEurope.cpp
+    src/map/generator/shared/WorldAtlasDataNorthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataOceania.cpp
+    src/map/generator/shared/WorldAtlasDataSouthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataBritishIsles.cpp
+    src/map/generator/shared/WorldAtlasDataIndia.cpp
+    src/map/generator/shared/WorldAtlasDataCentralAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataIberia.cpp
+    src/map/generator/shared/WorldAtlasDataJapan.cpp
+    src/map/generator/shared/WorldAtlasDataMalayArchipelago.cpp
+    src/map/generator/shared/WorldAtlasDataMediterranean.cpp
+    src/map/generator/shared/WorldAtlasDataMiddleEast.cpp
+    src/map/generator/shared/WorldAtlasDataNewZealand.cpp
+    src/map/generator/shared/WorldAtlasDataScandinavia.cpp
     src/map/generator/shared/Raster.cpp
     src/map/generator/shared/Landmass.cpp
     src/map/generator/shared/Tessellation.cpp
@@ -3504,6 +3649,8 @@ set(GLOB2_WEB_SOURCES
     src/unit/UnitDisplacement.cpp
     src/unit/UnitGeometry.cpp
     src/unit/UnitMedical.cpp
+    src/unit/UnitExploration.cpp
+    src/unit/UnitFlagPatrol.cpp
     src/unit/UnitMovement.cpp
     src/unit/UnitMaterialClaims.cpp
     src/unit/UnitSerialization.cpp
@@ -3706,6 +3853,9 @@ set(GLOB2_WEB_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/UniformGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -3725,6 +3875,7 @@ set(GLOB2_WEB_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/FortsGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
@@ -3743,6 +3894,7 @@ set(GLOB2_WEB_STRICT_NUMERIC_SOURCES
     src/map/generator/generators/LavaShieldGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp
@@ -3764,12 +3916,29 @@ set(GLOB2_WEB_STRICT_NUMERIC_SOURCES
     src/map/generator/shared/WalkBandStarts.cpp
     src/map/generator/shared/Walls.cpp
     src/map/generator/shared/Rock.cpp
+    src/map/generator/shared/Relief.cpp
     src/map/generator/shared/HeightFieldLooks.cpp
     src/map/generator/shared/Climates.cpp
     src/map/generator/shared/Farmland.cpp
     src/map/generator/shared/Towers.cpp
     src/map/generator/shared/WorldAtlas.cpp
     src/map/generator/shared/WorldAtlasData.cpp
+    src/map/generator/shared/WorldAtlasDataAfrica.cpp
+    src/map/generator/shared/WorldAtlasDataAsia.cpp
+    src/map/generator/shared/WorldAtlasDataEurope.cpp
+    src/map/generator/shared/WorldAtlasDataNorthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataOceania.cpp
+    src/map/generator/shared/WorldAtlasDataSouthAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataBritishIsles.cpp
+    src/map/generator/shared/WorldAtlasDataIndia.cpp
+    src/map/generator/shared/WorldAtlasDataCentralAmerica.cpp
+    src/map/generator/shared/WorldAtlasDataIberia.cpp
+    src/map/generator/shared/WorldAtlasDataJapan.cpp
+    src/map/generator/shared/WorldAtlasDataMalayArchipelago.cpp
+    src/map/generator/shared/WorldAtlasDataMediterranean.cpp
+    src/map/generator/shared/WorldAtlasDataMiddleEast.cpp
+    src/map/generator/shared/WorldAtlasDataNewZealand.cpp
+    src/map/generator/shared/WorldAtlasDataScandinavia.cpp
     src/map/generator/shared/Raster.cpp
     src/map/generator/shared/Landmass.cpp
     src/map/generator/shared/Tessellation.cpp
@@ -3866,6 +4035,7 @@ set(GLOB2_WEB_WORKER_hive_SOURCES
 # buildsys/sources.py GAG_DARWIN_SOURCES.
 set(GLOB2_GAG_DARWIN_SOURCES
     libs/gag/src/MacScrollMonitor.mm
+    libs/gag/src/AppleSignInPage.mm
 )
 
 set(GLOB2_USL_RUNNER_SOURCE libs/usl/test/usl_runner.cpp)
@@ -4212,6 +4382,8 @@ set(GLOB2_SIM_SOURCES
     src/unit/UnitDisplacement.cpp
     src/unit/UnitGeometry.cpp
     src/unit/UnitMedical.cpp
+    src/unit/UnitExploration.cpp
+    src/unit/UnitFlagPatrol.cpp
     src/unit/UnitMovement.cpp
     src/unit/UnitMaterialClaims.cpp
     src/unit/UnitSerialization.cpp
@@ -4291,6 +4463,9 @@ set(GLOB2_CORE_EXCLUDED_SOURCES
     src/map/generator/generators/SymmetricArenaGenerator.cpp
     src/map/generator/generators/TidalFlatsGenerator.cpp
     src/map/generator/generators/WatershedGenerator.cpp
+    src/map/generator/generators/TwinShoresGenerator.cpp
+    src/map/generator/generators/FreeCitiesGenerator.cpp
+    src/map/generator/generators/RiftCountryGenerator.cpp
     src/map/generator/generators/LastTreelineGenerator.cpp
     src/map/generator/generators/BastionKeysGenerator.cpp
     src/map/generator/generators/DrownedForestGenerator.cpp
@@ -4309,6 +4484,7 @@ set(GLOB2_CORE_EXCLUDED_SOURCES
     src/map/generator/generators/KarstTowersGenerator.cpp
     src/map/generator/generators/HoneycombIsleGenerator.cpp
     src/map/generator/generators/EmojiGenerator.cpp
+    src/map/generator/generators/EmojiGlyphs.cpp
     src/map/generator/generators/BraidedRiverGenerator.cpp
     src/map/generator/generators/BraidedDeltaGenerator.cpp
     src/map/generator/generators/BreachableHighlandsGenerator.cpp
@@ -4324,6 +4500,7 @@ set(GLOB2_CORE_EXCLUDED_SOURCES
     src/map/generator/generators/SierpinskiGardensGenerator.cpp
     src/map/generator/generators/AnthillGenerator.cpp
     src/map/generator/generators/OldTownGenerator.cpp
+    src/map/generator/generators/SunkenQuarterGenerator.cpp
     src/map/generator/generators/PolderGenerator.cpp
     src/map/generator/generators/CanalsGenerator.cpp
     src/map/generator/generators/OldGrowthGenerator.cpp

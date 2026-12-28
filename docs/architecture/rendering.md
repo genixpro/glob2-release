@@ -144,7 +144,10 @@ way (`GraphicContext::drawSurface`): left to the driver, it took the upper
 texel in some frames (the resource sheet's algae, some trees) where the devices
 take the lower. Team-coloured building frames stay unbiased there
 (`nearestTiesUnbiased`), since the driver already resolves their ties as the
-devices do, at half zoom and at others such as 0.9. Lines, circles
+devices do, at half zoom and at others such as 0.9. SDL's software renderer
+gets no bias (`RenderBackend::truncatesQuads`): it already takes the lower
+texel, and truncates a biased far edge, which drops the last row and column of
+the image, such as the tails of g and p in small labels. Lines, circles
 and rectangle outlines are one logical unit wide on every accelerated
 renderer: a quad along the line, circles of such segments, and outlines of
 the rectangle's own edge pixels.
@@ -350,6 +353,8 @@ never block on it: until wanted terrain arrives they draw the best real terrain
 they have, in painter order beneath it: the same page at another density, then
 the overview limited to the missing pages, then the overview's whole-map base,
 which a worker composes as the map loads, so no transparent or flat patch shows.
+Beneath detailed views the overview draws ground alone (`showResources` false):
+the resource sprites draw over it, and its resource squares belong to the far zoom.
 On a device renderer a frame whose pages cannot prepare at all (the device
 refused page composition) draws the overview too, never uncached pages composed
 on the graphics thread.

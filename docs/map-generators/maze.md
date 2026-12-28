@@ -49,7 +49,7 @@ has terrain of its own.
   away, two cells by preference (a short walk into the maze rather than a forecourt). Telemetry
   records each home's distance (`maze.garden.steps.min`/`max`), and `validateWorld` refuses a map
   whose homes differ by more than one cell.
-- **Roads.** With `sand-roads` on (labelled Paved roads), an overgrown road (Paths: twice as fast,
+- **Roads.** With `sand-roads` on (labelled Paved roads), an overgrown road (Paths: half again as fast,
   buildable, nothing grows) runs unbroken down every passage from cell centre to cell centre,
   through every doorway. No wall takes a corner of the road in a doorway and no deposit is planted
   on it, but being buildable, a road can be built over: unlike the original maze's sand roads, it
@@ -89,10 +89,10 @@ has terrain of its own.
 
 - **Food.** Water fell from about 12% of the map to about 2%. Food within 24 steps of each swarm is
   about 56% of revision 16's (growth potential, seeds 1 to 6, four colonies on 256x256), and within
-  48 steps about 71%. That is still about twice Hedgerow Country's. The economy is less food-rich
+  48 steps about 71%. That was still about twice Hedgerow Country's before that generator's 2.0 rebuild. The economy is less food-rich
   than the original maze's, by design: gardens and fountains are the food worth contesting.
 - **Stone** comes from home quarries and breach rubble, no longer from every wall.
-- **Travel.** Paved roads double walking speed down the passages.
+- **Travel.** Paved roads raise walking speed by half down the passages.
 - **More cells.** The default cell shrank from 32 to 28 with corridors about as wide, so a 256 map
   has 81 square cells rather than 64.
 

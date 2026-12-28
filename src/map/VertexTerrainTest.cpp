@@ -214,7 +214,7 @@ TEST_CASE("every built-in pair combines into valid transition rules")
 			if (sameTerrainProperties(rules(TerrainType(a)), rules(TerrainType(b))))
 				continue;
 			CHECK_EQ(p.swimmable, rules(TerrainType(a)).swimmable && rules(TerrainType(b)).swimmable);
-			CHECK_FALSE(p.buildable);
+			CHECK_EQ(p.buildable, rules(TerrainType(a)).buildable && rules(TerrainType(b)).buildable);
 			const auto& first = rules(TerrainType(a));
 			const auto& second = rules(TerrainType(b));
 			CHECK_EQ(p.walkable, (first.walkable || second.walkable) &&
@@ -222,6 +222,45 @@ TEST_CASE("every built-in pair combines into valid transition rules")
 			CHECK_EQ(p.flyable, rules(TerrainType(a)).flyable && rules(TerrainType(b)).flyable);
 			CHECK_EQ(p.projectileBlocks, rules(TerrainType(a)).projectileBlocks || rules(TerrainType(b)).projectileBlocks);
 		}
+}
+
+TEST_CASE("a boundary cell is buildable exactly when all four corners are")
+{
+	// One terrain from each buildable group, in every arrangement.
+	const TerrainType buildable[] = {GRASS, TRAIL, DIRT, LOAM};
+	for (auto a : buildable)
+		for (auto b : buildable)
+			for (auto c : buildable)
+				for (auto d : buildable)
+				{
+					const auto p = combine(a, b, c, d);
+					CHECK(p.buildable);
+					CHECK(p.walkable);
+				}
+	// A single unbuildable corner, in any position, is enough to forbid building.
+	for (auto spoiler : {SAND, WATER, MUD, ICE, LAVA, CHASM})
+	{
+		CAPTURE(spoiler);
+		CHECK_FALSE(combine(spoiler, GRASS, TRAIL, DIRT).buildable);
+		CHECK_FALSE(combine(GRASS, spoiler, TRAIL, DIRT).buildable);
+		CHECK_FALSE(combine(GRASS, TRAIL, spoiler, DIRT).buildable);
+		CHECK_FALSE(combine(GRASS, TRAIL, DIRT, spoiler).buildable);
+	}
+}
+
+TEST_CASE("buildings may straddle a boundary between buildable terrains")
+{
+	glob2test::HeadlessGlobals globals;
+	Map map;
+	map.setSize(4, 4, GRASS);
+	for (int y = 0; y < 16; ++y)
+		map.setVertexTerrain(6, y, TRAIL);
+	CHECK(map.terrainTypeAt(5, 5) == MIXED_TERRAIN);
+	CHECK(map.isFreeForBuilding(4, 4, 4, 4));
+	CHECK(map.isHardSpaceForBuilding(4, 4, 4, 4));
+	map.setVertexTerrain(6, 6, SAND);
+	CHECK_FALSE(map.isFreeForBuilding(4, 4, 4, 4));
+	CHECK_FALSE(map.isHardSpaceForBuilding(4, 4, 4, 4));
 }
 
 TEST_CASE("numeric terrain effects blend proportionally at boundaries")
@@ -235,13 +274,13 @@ TEST_CASE("numeric terrain effects blend proportionally at boundaries")
 	CHECK_EQ(combine(MUD, GRASS, GRASS, GRASS).groundSpeedQ8, 232);
 	CHECK_EQ(combine(ICE, GRASS, GRASS, GRASS).groundHealthQ8, -2);
 	CHECK_EQ(combine(ICE, GRASS, GRASS, GRASS).groundSpeedQ8, 224);
-	CHECK_EQ(combine(TRAIL, GRASS, GRASS, GRASS).groundSpeedQ8, 320);
+	CHECK_EQ(combine(TRAIL, GRASS, GRASS, GRASS).groundSpeedQ8, 288);
 	CHECK_EQ(combine(LAVA, GRASS, GRASS, GRASS).airHealthQ8, -16);
 	// Even splits create one intermediate cell between speeds and hazards.
 	CHECK_EQ(combine(ICE, ICE, GRASS, GRASS).groundSpeedQ8, 192);
 	CHECK_EQ(combine(ICE, ICE, GRASS, GRASS).groundHealthQ8, -4);
-	CHECK_EQ(combine(TRAIL, TRAIL, GRASS, GRASS).groundSpeedQ8, 384);
-	CHECK_EQ(combine(TRAIL, TRAIL, TRAIL, GRASS).groundSpeedQ8, 448);
+	CHECK_EQ(combine(TRAIL, TRAIL, GRASS, GRASS).groundSpeedQ8, 320);
+	CHECK_EQ(combine(TRAIL, TRAIL, TRAIL, GRASS).groundSpeedQ8, 352);
 	CHECK_EQ(combine(ICE, ICE, ICE, GRASS).groundSpeedQ8, 160);
 	CHECK_EQ(combine(ICE, ICE, ICE, GRASS).groundHealthQ8, -6);
 	CHECK_EQ(combine(LAVA, LAVA, GRASS, GRASS).airHealthQ8, -32);

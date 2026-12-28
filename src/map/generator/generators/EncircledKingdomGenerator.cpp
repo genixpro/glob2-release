@@ -1072,7 +1072,7 @@ bool generate(GenerationWorld &game, GenerationContext &c)
 				if (L.plotOf[t.at(x, y)] < 0 && !L.wall[t.at(x, y)] && clearGround(game.map, x, y))
 					game.map.setResourceByIndex(x, y, CHERRY + fruit, 1);
 			}
-	seedAlgae(game.map, c, t, "kingdom-algae", o.algae, AlgaeBand::anyWater());
+	seedAlgae(game.map, c, t, "kingdom-algae", o.algae, AlgaeBand::anyWater(155));
 	c.detail = assess(game, L, c);
 	return c.detail.empty();
 }
@@ -1202,7 +1202,7 @@ GeneratorDefinition encircledKingdomDefinition()
 		"Encircled Kingdom",
 		// Revision 4: the desert citadel - permanent sandstone ramparts with hoodoo fronts,
 		// posterns, inner quarry faces, oasis hamlets with outcrop quarries, arid country.
-		4,
+		5, // 5: about 25 algae tiles a colony
 		false,
 		{GeneratorControl::choice(
 			 "fortress-plan", "Fortress plan",
@@ -1225,6 +1225,9 @@ GeneratorDefinition encircledKingdomDefinition()
 		true,
 		validateRequest,
 		validateWorld,
-		{"terrain:stronghold", "feature:stone-walls", "feature:lakes", "style:siege",
-		 "style:fortified"}};
+		{"terrain:stronghold", "style:siege", "style:fortified", "water:moderate", "land:connected",
+		 "access:open", "access:chokepoints", "homes:open", "center:stronghold", "fruit:home",
+		 "vegetation:sparse", "economy:scarce-wheat", "layout:radial", "feature:moats",
+		 "feature:oases", "feature:desert", "feature:orchard", "feature:farmland",
+		 "feature:stone-walls", "feature:roads", "feature:bridges"}};
 }

@@ -34,7 +34,7 @@ is not started until a screen calls `client.start(origin)`.
 | `addListener(event, handler)` | Server events by name (`""` for all), e.g. `room.state`, `match.start`. `addStateListener` fires on any connection, auth, account or handoff change. |
 | `rest(method, path, body, handler)` | An authenticated REST call (`Authorization: Bearer`). A 401 refreshes the token once and retries. `refreshAccount()` and `rename(name)` wrap `/api/v1/accounts/me`. |
 | `beginBrowserSignIn(mode, provider)` | `auth.handoff.begin`, then opens the system browser at `signInUrl`. `handoff()` holds the state, `confirmationCode` to show, `browserOpened`, `failure` and `conflict`. `openSignInPage()` retries opening; `cancelBrowserSignIn()` cancels. |
-| `signInAsGuest()`, `signOut()` | Guest sign-in with this device's credential (creating a guest if needed); sign-out revokes the refresh token and stays signed out. |
+| `signInAsGuest()`, `signOut()` | Guest sign-in with this device's credential (creating a guest if needed); sign-out revokes the refresh token and does the same. Neither ever signs in a registered account. |
 | `accessToken()` | For other HTTP requests to the same instance, such as map downloads. |
 
 Error codes in a failed response are the platform's `ErrorCode` values, or
@@ -78,9 +78,15 @@ after that attempt finishes, with or without an account.
   server errors retry after 4–60 s while the current token lasts.
 - `session.revoked` signs out and turns automatic sign-in off, so a sign-out
   elsewhere or a ban is not undone by the device credential.
-- `signOut()` posts `/api/v1/auth/sign-out`, forgets the tokens, turns automatic
-  sign-in off and reconnects anonymously. The device credential is kept: it is
-  the only key to a guest account, and a later `signInAsGuest()` returns to it.
+- `signOut()` posts `/api/v1/auth/sign-out`, forgets the tokens and reconnects
+  as this device's guest. The device credential of a guest is kept: it is the
+  only key to that account. One whose guest was upgraded still signs in the
+  registered account, so the client revokes that sign-in, drops the credential
+  and creates a new guest. `guestOnly` in the instance record remembers this
+  until the next sign-in, for a sign-out made offline.
+- Online without an account (after `session.revoked`, or when the server refuses
+  a new guest), the hub says "Not signed in." and offers both Sign in and, in
+  the account menu, joining as a guest.
 
 ### Browser sign-in
 
@@ -105,6 +111,21 @@ becomes the main button when the browser did not open. After a reconnect the cli
 sends `auth.handoff.resume`, so a phone that lost its socket while the browser
 was in front still receives `auth.handoff.completed`. Without a result the
 attempt fails locally as `expired` one minute after its expiry.
+
+The player gets back to the game without a step of their own
+(`ApplicationHost::openUrl` with `UrlPurpose::SignIn`, and `signInFinished()`
+once the attempt completes, fails or is cancelled, but not when it expires):
+
+| Platform | Sign-in page | Return |
+| --- | --- | --- |
+| Browser | a tab | the page closes its own tab |
+| macOS, iOS | `ASWebAuthenticationSession` (`libs/gag/src/AppleSignInPage.mm`); the system first asks whether the game may use the site to sign in | the session closes at `glob2://signed-in`, or when the game hears the result |
+| Android | a Custom Tab in the game's task (`Glob2Activity.openSignInPage`) | `glob2://signed-in` reopens the activity, which drops the tab |
+| Windows, Linux | the default browser | the game raises its window, or marks itself in the taskbar where the desktop refuses; the tab stays |
+
+Apple and Android add `return=app` to the page's address for that last step (see
+[identity](identity.md#browser-handoff-sign-in)). A page or session that cannot
+open falls back to the default browser.
 
 
 ## Online screens

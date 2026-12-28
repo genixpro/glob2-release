@@ -80,7 +80,7 @@ using namespace MapGeneration;
 //   ground off.
 // - Boardwalk causeways (`causeways`): for each colony, the straight crossing of at most kCauseSpan
 //   water tiles from ground within kCauseNear steps of its swarm that saves the longest walk round,
-//   if it saves at least kCauseSave steps, is boardwalk (Paths: twice as fast, buildable, holds
+//   if it saves at least kCauseSave steps, is boardwalk (Paths: half again as fast, buildable, holds
 //   nothing). Both ends must already be walkable from the swarm: a causeway shortens a detour, it
 //   never joins ground that was apart. Rare by construction; each one's saving is in telemetry.
 // - A climate, looks only (Temperate bog, Tropical mangrove): one look per rule group, map-wide, for
@@ -721,7 +721,8 @@ void bogPass(GenerationWorld &game, GenerationContext &context, const SwampOptio
 static bool generate(GenerationWorld &game, GenerationContext &context)
 {
 	const SwampOptions options(context.request);
-	const HeightFieldOptions terrain = HeightFieldOptions::fromRequest(context.request, true);
+	HeightFieldOptions terrain = HeightFieldOptions::fromRequest(context.request, true);
+	terrain.shallowsPerAlgaeClump = 585;
 	// The field, copied out as the builder made it, for the bog pass to read the relief by.
 	std::vector<float> field;
 	if (!generateHeightField(game, context, terrain,
@@ -864,12 +865,15 @@ GeneratorDefinition swampDefinition()
 			"swamp",
 			1,
 			"Swamp",
-			7, // 7: one look per role
+			8, // 8: about 25 algae tiles a colony
 			false,
 			std::move(controls),
 			generate,
 			true,
 			nullptr,
 			validateWorld,
-			{"terrain:natural", "feature:lakes", "feature:swamp", "style:wide-open"}};
+			{"terrain:natural", "style:wide-open", "water:abundant", "land:connected",
+			 "access:open", "access:chokepoints", "homes:open", "center:none", "fruit:scattered",
+			 "vegetation:moderate", "economy:rich-stone", "layout:organic", "feature:lakes",
+			 "feature:swamp"}};
 }

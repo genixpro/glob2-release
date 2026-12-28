@@ -11,6 +11,8 @@
 #include <string>
 #include <iostream>
 #include <fstream>
+#include <iterator>
+#include <regex>
 #include <BinaryStream.h>
 #include <GzipUtil.h>
 #include <StreamBackend.h>
@@ -25,6 +27,7 @@
 #include "GenerationContext.h"
 #include "GenerationService.h"
 #include "GenerationValidation.h"
+#include "GeneratorTags.h"
 #include "HeadlessGlobals.h"
 #include "HeadlessGame.h"
 #include "GlobalContainer.h"
@@ -55,6 +58,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <set>
 #include <map>
 #include <tuple>
@@ -722,6 +726,34 @@ TEST_SUITE("MapGeneratorDefaults")
         }
     }
 
+	TEST_CASE("built-in generators carry catalog tags from the shared vocabulary")
+	{
+		// docs/map-generators/tags.md: every playable built-in has each required category.
+		const auto &registry = GeneratorRegistry::builtins();
+		for (int method : registry.methods())
+		{
+			const auto &definition = registry.at(method);
+			INFO(definition.id);
+			CHECK(GeneratorTags::problem(definition.tags, definition.editorOnly) == "");
+		}
+		const std::vector<std::string> complete = {
+			"terrain:natural", "style:wide-open", "water:moderate", "land:connected", "access:open",
+			"homes:open", "center:none", "fruit:home", "vegetation:moderate", "economy:balanced",
+			"layout:organic"};
+		CHECK(GeneratorTags::problem(complete, false) == "");
+		CHECK(GeneratorTags::problem({"special:editor-only"}, true) == "");
+		CHECK(GeneratorTags::problem({"special:editor-only"}, false) == "missing a terrain: tag");
+		auto tags = complete;
+		tags.push_back("feature:lagoon");
+		CHECK(GeneratorTags::problem(tags, false) == "unknown tag feature:lagoon");
+		tags.back() = "water:dominant";
+		CHECK(GeneratorTags::problem(tags, false) == "too many water: tags");
+		tags.back() = "fruit:none";
+		CHECK(GeneratorTags::problem(tags, false) == "fruit:none cannot be combined with another fruit: tag");
+		tags.back() = "layout:organic";
+		CHECK(GeneratorTags::problem(tags, false) == "duplicate tag layout:organic");
+	}
+
 	TEST_CASE("search domains preserve legal values and constrain deterministic rolls")
 	{
 		for (int method : GeneratorRegistry::builtins().methods())
@@ -1075,12 +1107,143 @@ TEST_SUITE("MapGeneratorDefaults")
         }
     }
 
+	TEST_CASE("Hilbert River promenades leave expansion room on narrow maps")
+	{
+		DefaultsFixture fixture;
+		// Sand across the only building strip stranded the first estate.
+		for (int teams : {6, 7})
+		{
+			GenerationRequest request;
+			request.setMethodDefaults(GeneratorRegistry::builtins().idOf("hilbert-river"));
+			request.wDec = 8;
+			request.hDec = 7;
+			request.nbTeams = teams;
+			request.seed = 1;
+			Game game(nullptr);
+			const auto result = GenerationService().generate(game, request);
+			INFO(result.diagnostic());
+			REQUIRE(result);
+		}
+		// Even a shallow bank panel used to crowd out the fourth home here.
+		GenerationRequest request;
+		request.setMethodDefaults(GeneratorRegistry::builtins().idOf("hilbert-river"));
+		request.wDec = 7;
+		request.hDec = 8;
+		request.nbTeams = 4;
+		request.nbWorkers = 5;
+		request.seed = 100332;
+		request.options["maximum-fold-depth"] = 2;
+		request.options["river-width"] = 5;
+		request.options["minimum-land-spacing"] = 26;
+		request.options["local-crossings"] = 1;
+		request.options["major-shortcuts"] = 3;
+		request.options["wheat-amount"] = 25;
+		request.options["wood-amount"] = 75;
+		request.options["stone-amount"] = 0;
+		request.options["fruit-amount"] = 225;
+		request.options["algae-amount"] = 300;
+		Game game(nullptr);
+		const auto result = GenerationService().generate(game, request);
+		INFO(result.diagnostic());
+		REQUIRE(result);
+	}
+
+	TEST_CASE("Hilbert River retains its gardens and open crossing at resource extremes")
+	{
+		DefaultsFixture fixture;
+		for (int amount : {0, 300})
+		{
+			GenerationRequest request;
+			request.setMethodDefaults(GeneratorRegistry::builtins().idOf("hilbert-river"));
+			request.wDec = request.hDec = 8;
+			request.nbTeams = 4;
+			request.seed = 20001;
+			request.options["local-crossings"] = request.options["major-shortcuts"] = 0;
+			for (const char *key :
+				 {"wheat-amount", "wood-amount", "stone-amount", "algae-amount", "fruit-amount"})
+				request.options[key] = amount;
+			Game game(nullptr);
+			const auto result = GenerationService().generate(game, request, true);
+			INFO(result.diagnostic());
+			REQUIRE(result);
+			const auto placed = [&](const char *key)
+			{
+				for (const auto &record : result.telemetry.records())
+					if (record.key == key)
+						return std::get<std::int64_t>(record.value);
+				return std::int64_t(-1);
+			};
+			CHECK(placed("fractal.crossings.mandatory") == 1);
+			CHECK(placed("hilbert.knot-gardens.placed") > 0);
+			CHECK(placed("hilbert.canal-borders.placed") > 0);
+			std::set<TerrainType> palette;
+			for (int y = 0; y < game.map.getH(); ++y)
+				for (int x = 0; x < game.map.getW(); ++x)
+					palette.insert(game.map.vertexTerrainAt(x, y));
+			const std::set<TerrainType> expected{WATER, LUSH_GRASS, PALE_SAND, SPRING_MEADOW,
+												 CLAY, MOONSTONE_LOZENGE};
+			CHECK(palette == expected);
+		}
+	}
+
 	TEST_CASE("toolkit geometry; raster; resource and home contracts")
 	{
 		DefaultsFixture fixture;
 		ToolkitChecks::toolkitChecks();
 		puts("PASS toolkit-only geometry, raster, resource and home contracts");
 	}
+	TEST_CASE("Sierpinski Gardens reflects every layout and preserves vacant estates")
+	{
+		DefaultsFixture fixture;
+		MapGeneratorDefaultsTest::globalsInit();
+		GenerationService service;
+		D request;
+		request.setMethodDefaults(GeneratorRegistry::builtins().idOf("sierpinski-gardens"));
+		REQUIRE(request.option("garden-design") == 0);
+		request.seed = 20001;
+		request.wDec = request.hDec = 7;
+		request.nbTeams = 2;
+		std::set<std::uint64_t> layouts;
+		for (int design = 1; design <= 8; ++design)
+		{
+			CAPTURE(design);
+			request.options["garden-design"] = design;
+			Game game(nullptr);
+			const auto result = service.generate(game, request, true);
+			REQUIRE_MESSAGE(bool(result), result.diagnostic());
+			layouts.insert(mapFingerprint(game));
+			const auto &map = game.map;
+			bool mirrored = true;
+			for (int y = 0; y < 128; ++y)
+				for (int x = 0; x < 128; ++x)
+				{
+					const auto &a = map.getResource(x, y);
+					const auto &b = map.getResource(127 - x, y);
+					const auto &c = map.getResource(x, 127 - y);
+					mirrored &=
+						a.type == b.type && a.type == c.type && a.amount == b.amount &&
+						a.amount == c.amount &&
+						map.vertexTerrainAt(x, y) == map.vertexTerrainAt((128 - x) % 128, y) &&
+						map.vertexTerrainAt(x, y) == map.vertexTerrainAt(x, (128 - y) % 128);
+				}
+			REQUIRE(mirrored);
+		}
+		REQUIRE(layouts.size() == 8);
+		request.nbTeams = 3;
+		request.options["garden-design"] = 0;
+		Game random(nullptr), explicitDesign(nullptr);
+		REQUIRE(service.generate(random, request, true));
+		request.options["garden-design"] = GenerationContext::choiceFromSeed(
+			request.seed, "gardens-layout", {1, 2, 3, 4, 5, 6, 7, 8});
+		REQUIRE(service.generate(explicitDesign, request, true));
+		REQUIRE(mapFingerprint(random) == mapFingerprint(explicitDesign));
+		request.nbTeams = 8;
+		REQUIRE(!request.definition().validateRequest(request).empty());
+		request.wDec = 8;
+		Game full(nullptr);
+		REQUIRE(service.generate(full, request, true));
+	}
+
 	TEST_CASE("Random designs match explicit generated worlds on rectangles [slow]")
 	{
 		DefaultsFixture fixture;
@@ -1237,6 +1400,198 @@ TEST_SUITE("MapGeneratorDefaults")
         }
 #endif
     }
+	TEST_CASE("Hidden Oasis preserves the siege when ambient deposits are disabled")
+	{
+		DefaultsFixture fixture;
+		MapGeneratorDefaultsTest::globalsInit();
+		const auto &registry = GeneratorRegistry::builtins();
+		const auto &definition = registry.at(registry.idOf("hidden-oasis"));
+		for (int trails : {0, 1})
+		{
+			D request;
+			request.setMethodDefaults(definition.legacyId);
+			request.seed = 7;
+			request.wDec = request.hDec = 8;
+			request.nbTeams = 4;
+			request.options["caravan-trails"] = trails;
+			request.options["stone-amount"] = 0;
+			request.options["pond-algae"] = 48;
+			request.options["springs"] = 0;
+			Game world(nullptr);
+			const auto result = GenerationService().generate(world, request);
+			REQUIRE_MESSAGE(bool(result), result.diagnostic());
+
+			int stone = 0, algae = 0, paths = 0, cliffs = 0, windows = 0, loam = 0;
+			for (int y = 0; y < world.map.getH(); ++y)
+				for (int x = 0; x < world.map.getW(); ++x)
+				{
+					const auto terrain = world.map.vertexTerrainAt(x, y);
+					stone += world.map.getResource(x, y).type == STONE;
+					algae += world.map.getResource(x, y).type == ALGA;
+					paths += terrain == TRAIL;
+					cliffs += terrain == SANDSTONE_BENCHES;
+					windows += terrain == HOODOOS;
+					loam += terrain == LOAM;
+				}
+			CHECK(stone == 5 * request.nbTeams);
+			CHECK(algae == 48);
+			CHECK((paths > 0) == bool(trails));
+			CHECK(cliffs > 0);
+			CHECK(windows > 0);
+			CHECK(loam > 0);
+
+			// The range and walking rules stay identical, but a cliff blocks shots.
+			for (int y = 0; y < world.map.getH(); ++y)
+				for (int x = 0; x < world.map.getW(); ++x)
+					if (world.map.vertexTerrainAt(x, y) == HOODOOS)
+						world.map.setVertexTerrain(x, y, SANDSTONE_BENCHES);
+			GenerationContext probe(request);
+			CHECK(definition.validateWorld(world, probe).find("does not reach its pinch") != std::string::npos);
+		}
+	}
+	TEST_CASE("Central Quarry walls its stone in behind gates and a slipway")
+	{
+		DefaultsFixture fixture;
+		MapGeneratorDefaultsTest::globalsInit();
+		const auto &registry = GeneratorRegistry::builtins();
+		const auto &definition = registry.at(registry.idOf("central-quarry"));
+		for (int design : {1, 2, 3})
+		{
+			D request;
+			request.setMethodDefaults(definition.legacyId);
+			request.seed = 7;
+			request.wDec = request.hDec = 8;
+			request.nbTeams = 4;
+			request.options["quarry-design"] = design;
+			request.options["quarry-size"] = 12;
+			request.options["wheat-amount"] = request.options["wood-amount"] = 0;
+			request.options["haul-roads"] = design != 2;
+			Game world(nullptr);
+			const auto result = GenerationService().generate(world, request);
+			REQUIRE_MESSAGE(bool(result), result.diagnostic());
+			int stone = 0, cliffs = 0, ridges = 0, sand = 0, countryRoad = 0;
+			for (int y = 0; y < world.map.getH(); ++y)
+				for (int x = 0; x < world.map.getW(); ++x)
+				{
+					const auto terrain = world.map.vertexTerrainAt(x, y);
+					stone += world.map.getResource(x, y).type == STONE;
+					cliffs += terrain == GRANITE_TORS;
+					ridges += terrain == RIDGE_ROCK;
+					sand += terrain == SAND;
+					countryRoad += terrain == TRAIL && std::hypot(x - 128, y - 128) > 60;
+				}
+			CHECK(stone == 12);
+			CHECK(cliffs > 0);
+			CHECK(ridges > 0);
+			CHECK(sand == 0);
+			CHECK((countryRoad > 0) == (design != 2));
+
+			// A breach in the cliff is a way in for swimmers that no gate covers.
+			for (int y = 0; y < world.map.getH(); ++y)
+				for (int x = 0; x < world.map.getW(); ++x)
+					if (world.map.vertexTerrainAt(x, y) == GRANITE_TORS)
+						world.map.setVertexTerrain(x, y, SCREE);
+			GenerationContext probe(request);
+			CHECK(definition.validateWorld(world, probe).find("past its wall") != std::string::npos);
+		}
+	}
+	TEST_CASE("Contested Commons keeps its crossings, cliffs and crops where they were laid")
+	{
+		DefaultsFixture fixture;
+		MapGeneratorDefaultsTest::globalsInit();
+		const auto &registry = GeneratorRegistry::builtins();
+		const auto &definition = registry.at(registry.idOf("contested-commons"));
+		const auto requestFor = [&](int homeDesign)
+		{
+			D request;
+			request.setMethodDefaults(definition.legacyId);
+			request.seed = 7;
+			request.wDec = request.hDec = 8;
+			request.nbTeams = 4;
+			request.options["home-design"] = homeDesign;
+			return request;
+		};
+		const auto count = [](const Game &world, TerrainType terrain)
+		{
+			int found = 0;
+			for (int y = 0; y < world.map.getH(); ++y)
+				for (int x = 0; x < world.map.getW(); ++x)
+					found += world.map.vertexTerrainAt(x, y) == terrain;
+			return found;
+		};
+		for (int homeDesign : {1, 2, 3})
+		{
+			const D request = requestFor(homeDesign);
+			Game world(nullptr);
+			const auto result = GenerationService().generate(world, request);
+			REQUIRE_MESSAGE(bool(result), result.diagnostic());
+			CHECK(count(world, BOARDWALK) > 0);
+			CHECK(count(world, CLIFFS) > 0);
+			CHECK(count(world, LOAM) > 0);
+		}
+		// Switched off means none, whatever the middle was dealt. Homes and islets keep their own stone.
+		for (int seed : {7, 22})
+		{
+			D request = requestFor(0);
+			request.seed = seed;
+			request.options["quarries"] = request.options["orchards"] = request.options["ponds"] = 0;
+			Game world(nullptr);
+			const auto result = GenerationService().generate(world, request);
+			REQUIRE_MESSAGE(bool(result), result.diagnostic());
+			int fruit = 0;
+			for (int y = 0; y < world.map.getH(); ++y)
+				for (int x = 0; x < world.map.getW(); ++x)
+				{
+					const int type = world.map.getResource(x, y).type;
+					fruit += type == CHERRY || type == ORANGE || type == PRUNE;
+				}
+			CHECK(fruit == 0);
+		}
+		// Swim-first: nothing crosses the moat, and the world still validates.
+		{
+			D request = requestFor(0);
+			request.options["moat-bridges"] = 0;
+			Game world(nullptr);
+			const auto result = GenerationService().generate(world, request);
+			REQUIRE_MESSAGE(bool(result), result.diagnostic());
+			CHECK(count(world, BOARDWALK) == 0);
+		}
+		// Each fault, put into a finished world, is caught by the check that is there for it.
+		struct Fault
+		{
+			const char *caught;
+			std::function<TerrainType(TerrainType, double)> change; ///< From the terrain and the way to the middle.
+		};
+		const Fault faults[] = {
+			{"past its cliffs", [](TerrainType was, double) { return was == CLIFFS ? GRASS : was; }},
+			{"cannot walk to the commons", [](TerrainType was, double out) { return was == BOARDWALK || (was == MUDFLAT && out < 84) ? WATER : was; }},
+			{"without a causeway", [](TerrainType was, double) { return was == WATER ? MUDFLAT : was; }},
+			{"lets no swimmer inland", [](TerrainType was, double out) { return was == PALE_SAND && out < 85 ? CLIFFS : was; }},
+			{"wood can spread", [](TerrainType was, double out) { return out > 85 && was == MUDFLAT ? GRASS : was; }},
+			{"can be built shut", [](TerrainType was, double) { return was == MUDFLAT ? GRASS : was; }},
+			{"Crops can spread", [](TerrainType was, double out)
+			 { return out < 40 && (was == MUDFLAT || was == OVERGROWN_ROAD) ? GRASS : was; }},
+			{"is not as designed", [](TerrainType was, double out) { return out < 60 && was == LOAM ? GRASS : was; }},
+		};
+		const D request = requestFor(1);
+		for (const Fault &fault : faults)
+		{
+			Game world(nullptr);
+			REQUIRE(bool(GenerationService().generate(world, request)));
+			GenerationContext sound(request), faulty(request);
+			CHECK(definition.validateWorld(world, sound).empty());
+			for (int y = 0; y < world.map.getH(); ++y)
+				for (int x = 0; x < world.map.getW(); ++x)
+				{
+					const TerrainType was = world.map.vertexTerrainAt(x, y);
+					const TerrainType now = fault.change(was, std::hypot(x - 128, y - 128));
+					if (now != was)
+						world.map.setVertexTerrain(x, y, now);
+				}
+			const std::string message = definition.validateWorld(world, faulty);
+			CHECK_MESSAGE(message.find(fault.caught) != std::string::npos, (std::string(fault.caught) + ": " + message));
+		}
+	}
 	TEST_CASE("Shattered Coast stocks expansion clumps with resource controls")
 	{
 		DefaultsFixture fixture;
@@ -1867,33 +2222,37 @@ DOCTEST_TYPE_TO_STRING_AS("bastionKeys", RegistryEntry<37>);
 DOCTEST_TYPE_TO_STRING_AS("evenGround", RegistryEntry<38>);
 DOCTEST_TYPE_TO_STRING_AS("marchland", RegistryEntry<39>);
 DOCTEST_TYPE_TO_STRING_AS("whoAteTheMap", RegistryEntry<40>);
-DOCTEST_TYPE_TO_STRING_AS("ruggedArchipelago", RegistryEntry<41>);
-DOCTEST_TYPE_TO_STRING_AS("hungryMarches", RegistryEntry<42>);
-DOCTEST_TYPE_TO_STRING_AS("contestedCommons", RegistryEntry<43>);
-DOCTEST_TYPE_TO_STRING_AS("rainShadow", RegistryEntry<44>);
-DOCTEST_TYPE_TO_STRING_AS("everglades", RegistryEntry<45>);
-DOCTEST_TYPE_TO_STRING_AS("polder", RegistryEntry<46>);
-DOCTEST_TYPE_TO_STRING_AS("carousel", RegistryEntry<47>);
-DOCTEST_TYPE_TO_STRING_AS("oldGrowth", RegistryEntry<48>);
-DOCTEST_TYPE_TO_STRING_AS("anthill", RegistryEntry<49>);
-DOCTEST_TYPE_TO_STRING_AS("coral", RegistryEntry<50>);
-DOCTEST_TYPE_TO_STRING_AS("emoji", RegistryEntry<51>);
-DOCTEST_TYPE_TO_STRING_AS("forts", RegistryEntry<52>);
-DOCTEST_TYPE_TO_STRING_AS("braidedDelta", RegistryEntry<53>);
-DOCTEST_TYPE_TO_STRING_AS("breachableHighlands", RegistryEntry<54>);
-DOCTEST_TYPE_TO_STRING_AS("hedgerowCountry", RegistryEntry<55>);
-DOCTEST_TYPE_TO_STRING_AS("glacis", RegistryEntry<56>);
-DOCTEST_TYPE_TO_STRING_AS("allotments", RegistryEntry<57>);
-DOCTEST_TYPE_TO_STRING_AS("caravanserai", RegistryEntry<58>);
-DOCTEST_TYPE_TO_STRING_AS("braidedRiver", RegistryEntry<59>);
-DOCTEST_TYPE_TO_STRING_AS("drumlinField", RegistryEntry<60>);
-DOCTEST_TYPE_TO_STRING_AS("continents", RegistryEntry<61>);
-DOCTEST_TYPE_TO_STRING_AS("savannah", RegistryEntry<62>);
-DOCTEST_TYPE_TO_STRING_AS("hills", RegistryEntry<63>);
-DOCTEST_TYPE_TO_STRING_AS("riceTerraces", RegistryEntry<64>);
-DOCTEST_TYPE_TO_STRING_AS("locust", RegistryEntry<65>);
-DOCTEST_TYPE_TO_STRING_AS("plantations", RegistryEntry<66>);
-DOCTEST_TYPE_TO_STRING_AS("uniform", RegistryEntry<67>);
+DOCTEST_TYPE_TO_STRING_AS("riftCountry", RegistryEntry<41>);
+DOCTEST_TYPE_TO_STRING_AS("twinShores", RegistryEntry<42>);
+DOCTEST_TYPE_TO_STRING_AS("ruggedArchipelago", RegistryEntry<43>);
+DOCTEST_TYPE_TO_STRING_AS("hungryMarches", RegistryEntry<44>);
+DOCTEST_TYPE_TO_STRING_AS("contestedCommons", RegistryEntry<45>);
+DOCTEST_TYPE_TO_STRING_AS("rainShadow", RegistryEntry<46>);
+DOCTEST_TYPE_TO_STRING_AS("everglades", RegistryEntry<47>);
+DOCTEST_TYPE_TO_STRING_AS("polder", RegistryEntry<48>);
+DOCTEST_TYPE_TO_STRING_AS("carousel", RegistryEntry<49>);
+DOCTEST_TYPE_TO_STRING_AS("oldGrowth", RegistryEntry<50>);
+DOCTEST_TYPE_TO_STRING_AS("anthill", RegistryEntry<51>);
+DOCTEST_TYPE_TO_STRING_AS("coral", RegistryEntry<52>);
+DOCTEST_TYPE_TO_STRING_AS("emoji", RegistryEntry<53>);
+DOCTEST_TYPE_TO_STRING_AS("forts", RegistryEntry<54>);
+DOCTEST_TYPE_TO_STRING_AS("braidedDelta", RegistryEntry<55>);
+DOCTEST_TYPE_TO_STRING_AS("breachableHighlands", RegistryEntry<56>);
+DOCTEST_TYPE_TO_STRING_AS("hedgerowCountry", RegistryEntry<57>);
+DOCTEST_TYPE_TO_STRING_AS("glacis", RegistryEntry<58>);
+DOCTEST_TYPE_TO_STRING_AS("allotments", RegistryEntry<59>);
+DOCTEST_TYPE_TO_STRING_AS("caravanserai", RegistryEntry<60>);
+DOCTEST_TYPE_TO_STRING_AS("braidedRiver", RegistryEntry<61>);
+DOCTEST_TYPE_TO_STRING_AS("drumlinField", RegistryEntry<62>);
+DOCTEST_TYPE_TO_STRING_AS("continents", RegistryEntry<63>);
+DOCTEST_TYPE_TO_STRING_AS("savannah", RegistryEntry<64>);
+DOCTEST_TYPE_TO_STRING_AS("hills", RegistryEntry<65>);
+DOCTEST_TYPE_TO_STRING_AS("riceTerraces", RegistryEntry<66>);
+DOCTEST_TYPE_TO_STRING_AS("locust", RegistryEntry<67>);
+DOCTEST_TYPE_TO_STRING_AS("plantations", RegistryEntry<68>);
+DOCTEST_TYPE_TO_STRING_AS("sunkenQuarter", RegistryEntry<69>);
+DOCTEST_TYPE_TO_STRING_AS("freeCities", RegistryEntry<70>);
+DOCTEST_TYPE_TO_STRING_AS("uniform", RegistryEntry<71>);
 
 TEST_CASE_TEMPLATE("default generation repeatability rectangles and rejection [slow][map-generators]", Entry,
     RegistryEntry<0>,
@@ -1963,11 +2322,15 @@ TEST_CASE_TEMPLATE("default generation repeatability rectangles and rejection [s
     RegistryEntry<64>,
     RegistryEntry<65>,
     RegistryEntry<66>,
-    RegistryEntry<67>)
+    RegistryEntry<67>,
+    RegistryEntry<68>,
+    RegistryEntry<69>,
+    RegistryEntry<70>,
+    RegistryEntry<71>)
 {
     DefaultsFixture fixture;
     const auto methods = GeneratorRegistry::builtins().methods();
-    REQUIRE(methods.size() == 68);
+    REQUIRE(methods.size() == 72);
     MapGeneratorDefaultsTest::defaultGenerationContract(methods[Entry::index]);
 }
 
@@ -1978,6 +2341,273 @@ TEST_SUITE("MapGeneratorRegistry")
         DefaultsFixture fixture;
         MapGeneratorDefaultsTest::globalsInit();
         GeneratorContracts::generatorContracts();
+    }
+    TEST_CASE("Free Cities keeps the gates open and the ration dry [map-generators]")
+    {
+        DefaultsFixture fixture;
+        MapGeneratorDefaultsTest::globalsInit();
+        D r;
+        r.setMethodDefaults(GeneratorRegistry::builtins().idOf("free-cities"));
+        const auto &definition = GeneratorRegistry::builtins().at(r.method);
+        r.wDec = r.hDec = 7;
+        r.nbTeams = 4;
+        r.nbWorkers = 8;
+        for (int diameter : {26, 30, 34})
+        {
+            r.seed = diameter == 26 ? 1 : 3;
+            r.options["town-diameter"] = diameter;
+            r.options["landmark"] = 1; // market
+            r.options["gates"] = 3; // six gates
+            r.options["gate-width"] = 6;
+            Game game(nullptr);
+            auto result = GenerationService().generate(game, r, true);
+            INFO(result.diagnostic());
+            REQUIRE(result);
+            GenerationContext check(r);
+            REQUIRE(definition.validateWorld(game, check).empty());
+            int wall = -1, fruit = 0;
+            for (int i = 0; i < 128 * 128; ++i)
+            {
+                if (game.map.vertexTerrainAt(size_t(i)) == BOULDERS)
+                    wall = i;
+                const int type = game.map.getResource(i).type;
+                if (std::abs(i%128-64) <= 5 && std::abs(i/128-64) <= 5 &&
+                    type >= CHERRY && type < CHERRY+3)
+                    ++fruit;
+            }
+            if (r.seed == 1)
+                REQUIRE(fruit == 18);
+            REQUIRE(wall >= 0);
+            game.map.setVertexTerrain(wall % 128, wall / 128, GRASS);
+            REQUIRE_FALSE(definition.validateWorld(game, check).empty());
+        }
+        // An abundant planting used to replace the entire fertile bank here.
+        r.seed = 1409;
+        r.nbTeams = 2;
+        r.nbWorkers = 4;
+        r.options["town-diameter"] = 26;
+        r.options["gates"] = 2;
+        r.options["wood-amount"] = 200;
+        r.options["wheat-amount"] = 50;
+        r.options["stone-amount"] = 50;
+        r.options["fruit-amount"] = 200;
+        Game narrow(nullptr);
+        REQUIRE(GenerationService().generate(narrow, r, true));
+        r.nbTeams = 5;
+        REQUIRE_FALSE(definition.validateRequest(r).empty());
+        r.wDec = 8;
+        REQUIRE_FALSE(definition.validateRequest(r).empty());
+        r.hDec = 9;
+        r.nbTeams = 12;
+        REQUIRE(definition.validateRequest(r).empty());
+        r.nbTeams = 13;
+        REQUIRE_FALSE(definition.validateRequest(r).empty());
+        r.wDec = 9;
+        r.nbTeams = 16;
+        REQUIRE(definition.validateRequest(r).empty());
+    }
+    TEST_CASE("Free Cities scales crowded fields and preserves its landmarks [map-generators]")
+    {
+        DefaultsFixture fixture;
+        MapGeneratorDefaultsTest::globalsInit();
+        D r;
+        r.setMethodDefaults(GeneratorRegistry::builtins().idOf("free-cities"));
+        r.wDec = r.hDec = 7;
+        r.nbTeams = 4;
+        r.seed = 711; // A large pond used to wash out part of the market.
+        r.options["landmark"] = 1;
+        r.options["pond-size"] = 125;
+        int lastFood = 0, lastWood = 0, lastStone = -1, lastFruit = -1;
+        for (int amount = 0; amount <= 200; amount += 25)
+        {
+            for (auto key : {"wheat-amount", "wood-amount", "fruit-amount", "stone-amount"})
+                r.options[key] = amount;
+            Game game(nullptr);
+            auto result = GenerationService().generate(game, r, true);
+            INFO(result.diagnostic());
+            REQUIRE(result);
+            int food = 0, wood = 0, stone = 0, fruit = 0;
+            for (int i = 0; i < 128 * 128; ++i)
+            {
+                const auto &resource = game.map.getResource(i);
+                if (resource.type == WHEAT) food += resource.amount;
+                if (resource.type == WOOD) wood += resource.amount;
+                if (resource.type == STONE) ++stone;
+                if (resource.type >= CHERRY && resource.type < CHERRY + 3) ++fruit;
+            }
+            CHECK(food > lastFood);
+            CHECK(wood > lastWood);
+            CHECK(stone > lastStone);
+            CHECK(fruit > lastFruit);
+            CHECK(food - wood == 4 * (72 - 36) * 5);
+            lastFood = food;
+            lastWood = wood;
+            lastStone = stone;
+            lastFruit = fruit;
+        }
+        int lastWater = 0;
+        for (int size : {75, 100, 125})
+        {
+            r.options["pond-size"] = size;
+            Game game(nullptr);
+            REQUIRE(GenerationService().generate(game, r, true));
+            int water = 0;
+            for (int i = 0; i < 128 * 128; ++i)
+                water += game.map.vertexTerrainAt(i) == WATER;
+            CHECK(water > lastWater);
+            lastWater = water;
+        }
+        for (int landmark = 1; landmark <= 3; ++landmark)
+        {
+            r.options["landmark"] = landmark;
+            Game game(nullptr);
+            REQUIRE(GenerationService().generate(game, r, true));
+            int paving = 0, ruins = 0;
+            for (int i = 0; i < 128 * 128; ++i)
+            {
+                auto v = game.map.vertexTerrainAt(i);
+                if (std::abs(i % 128 - 64) <= 4 && std::abs(i / 128 - 64) <= 4)
+                {
+                    paving += v == TRAIL;
+                    ruins += v == BOULDERS;
+                }
+            }
+            if (landmark == 1) CHECK(ruins == 0);
+            if (landmark == 2) CHECK(ruins > paving);
+            if (landmark == 3) CHECK(paving > ruins);
+        }
+    }
+    TEST_CASE("Stone Highlands ranks trails and reserves groves for occupied valleys [map-generators]")
+    {
+        DefaultsFixture fixture;
+        MapGeneratorDefaultsTest::globalsInit();
+        D r;
+        r.setMethodDefaults(GeneratorRegistry::builtins().idOf("stone-highlands"));
+        r.wDec = r.hDec = 8;
+        r.nbTeams = 4;
+        r.seed = 1;
+        r.options["fruit-amount"] = 25;
+        r.options["home-valley-fruit"] = 1;
+        int previous = 0;
+        for (int frequency : {30, 35, 40})
+        {
+            r.options["trail-frequency"] = frequency;
+            Game game(nullptr);
+            const auto result = GenerationService().generate(game, r, true);
+            REQUIRE_MESSAGE(bool(result), result.diagnostic());
+            int homes = -1, trails = 0;
+            for (const auto &record : result.telemetry.records())
+                if (record.key == "stone-highlands.fruit-homes")
+                    homes = int(std::get<std::int64_t>(record.value));
+            CHECK(homes == r.nbTeams);
+            for (size_t i = 0; i < 256 * 256; ++i)
+                trails += game.map.vertexTerrainAt(i) == TRAIL;
+            CHECK(trails > previous);
+            previous = trails;
+        }
+
+        r.wDec = r.hDec = 6;
+        r.seed = 7;
+        r.options["wheat-amount"] = 0;
+        r.options["wood-amount"] = 0;
+        int previousFruit = -1;
+        for (int amount : {0, 25, 300})
+        {
+            r.options["fruit-amount"] = amount;
+            Game game(nullptr);
+            REQUIRE(GenerationService().generate(game, r));
+            int fruit = 0, wheat = 0, wood = 0;
+            for (int i = 0; i < 64 * 64; ++i)
+            {
+                const auto &resource = game.map.getResource(i % 64, i / 64);
+                const int type = resource.type;
+                if (type == WHEAT)
+                    wheat += resource.amount;
+                if (type == WOOD)
+                    wood += resource.amount;
+                fruit += type == CHERRY || type == ORANGE || type == PRUNE;
+            }
+            CHECK(wheat == 50 * r.nbTeams);
+            CHECK(wood == 50 * r.nbTeams);
+            CHECK(fruit > previousFruit);
+            previousFruit = fruit;
+        }
+    }
+    TEST_CASE("Stone Highlands keeps separate homes and alternate routes at minimum loopiness [map-generators]")
+    {
+        DefaultsFixture fixture;
+        MapGeneratorDefaultsTest::globalsInit();
+        GenerationService service;
+        D r;
+        r.setMethodDefaults(GeneratorRegistry::builtins().idOf("stone-highlands"));
+        r.wDec = r.hDec = 7;
+        r.nbTeams = 4;
+        r.seed = 7;
+        r.options["loopiness"] = 0;
+        r.options["stone-amount"] = 0;
+        r.options["trail-frequency"] = 0;
+        r.options["mountain-ruggedness"] = 0;
+        r.options["moisture"] = 0;
+        r.options["wheat-amount"] = 0;
+        r.options["wood-amount"] = 0;
+        const auto &definition = GeneratorRegistry::builtins().at(r.method);
+        Game game(nullptr);
+        REQUIRE(service.generate(game, r));
+        GenerationContext context(r);
+        REQUIRE(definition.validateWorld(game, context).empty());
+        int quarry = -1, stone = 0, cliffs = 0, ridges = 0, trails = 0;
+        int wheat = 0, wood = 0, scree = 0;
+        for (int i = 0; i < 128 * 128; ++i)
+        {
+            const auto vertex = game.map.vertexTerrainAt(size_t(i));
+            cliffs += vertex == CLIFFS;
+            ridges += vertex == RIDGE_ROCK;
+            trails += vertex == TRAIL;
+            scree += vertex == SCREE;
+            const auto &resource = game.map.getResource(i % 128, i / 128);
+            if (resource.type == WHEAT)
+                wheat += resource.amount;
+            if (resource.type == WOOD)
+                wood += resource.amount;
+            if (resource.type == STONE)
+            {
+                ++stone;
+                quarry = i;
+            }
+        }
+        CHECK(cliffs > 0);
+        CHECK(ridges > 0);
+        CHECK(trails == 0);
+        CHECK(wheat == 80 * r.nbTeams);
+        CHECK(wood == 80 * r.nbTeams);
+        REQUIRE(stone == 4 * r.nbTeams);
+        game.map.setNoResource(quarry % 128, quarry / 128, 1);
+        CHECK_FALSE(definition.validateWorld(game, context).empty());
+
+        r.options["trail-frequency"] = 100;
+        r.options["mountain-ruggedness"] = 100;
+        r.options["moisture"] = 100;
+        r.options["stone-amount"] = 200;
+        Game rich(nullptr);
+        REQUIRE(service.generate(rich, r));
+        int deposits = 0, wet = 0, rough = 0, rock = -1;
+        for (int i = 0; i < 128 * 128; ++i)
+        {
+            const auto type = rich.map.vertexTerrainAt(size_t(i));
+            trails += type == TRAIL;
+            wet += type == MOSS || type == LOAM || type == MUD;
+            rough += type == SCREE;
+            if (type == RIDGE_ROCK)
+                rock = i;
+            deposits += rich.map.getResource(i % 128, i / 128).type == STONE;
+        }
+        CHECK(trails > 0);
+        CHECK(deposits > stone);
+        CHECK(wet > 0);
+        CHECK(rough > scree);
+        REQUIRE(rock >= 0);
+        rich.map.setVertexTerrain(rock % 128, rock / 128, GRASS);
+        CHECK_FALSE(definition.validateWorld(rich, GenerationContext(r)).empty());
     }
     TEST_CASE("catalog generation contracts: portage-lakes [slow][map-generators]")
     {
@@ -2081,6 +2711,25 @@ TEST_SUITE("MapGeneratorRegistry")
         MapGeneratorDefaultsTest::globalsInit();
         MapGeneratorDefaultsTest::scatterAlgaeOnWater();
     }
+}
+
+// The online service names a generator revision for every quick-match map, and an engine agent
+// refuses any revision but its own: a stale entry fails every match drawn on that map.
+TEST_CASE("the online map pool names current generator revisions" * doctest::test_suite("MapGeneratorDefaults"))
+{
+    std::ifstream file(glob2test::sourceRoot() / "services/online/packages/core/src/queueConfig.ts");
+    REQUIRE(file);
+    const std::string source{std::istreambuf_iterator<char>(file), {}};
+    const std::regex entry(R"(\{ id: '([a-z-]+)', revision: ([0-9]+))");
+    int entries=0;
+    for (std::sregex_iterator it(source.begin(), source.end(), entry), end; it!=end; ++it, ++entries)
+    {
+        const std::string id=(*it)[1];
+        CAPTURE(id);
+        const auto &registry=GeneratorRegistry::builtins();
+        CHECK(std::stoi((*it)[2])==registry.at(registry.idOf(id)).revision);
+    }
+    CHECK(entries>=20);
 }
 
 TEST_CASE("contact costs follow custom deposit obstruction and removal properties" * doctest::test_suite("MapGeneratorDefaults"))

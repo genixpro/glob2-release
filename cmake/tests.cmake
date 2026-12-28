@@ -93,6 +93,7 @@ set(GLOB2_ENGINE_TESTS_0_SOURCES
     src/game/SharedWorkerLifecycleTest.cpp
     src/unit/TrappedUnitLifecycleTest.cpp
     src/unit/UnitContinuationHarness.cpp
+    src/unit/ExplorerHazardFlightTest.cpp
     test/SavegameSafetyHarness.cpp
     test/SaveStateFuzzHarness.cpp
     test/PortableGameHarness.cpp
@@ -456,6 +457,7 @@ set(GLOB2_ENGINE_TESTS_12_REQUIRE
 # Group 13.
 set(GLOB2_ENGINE_TESTS_13_SOURCES
     src/map/generator/CombGeneratorTest.cpp
+    src/map/generator/shared/ReliefTest.cpp
     src/map/generator/OrchardCommonsConversionTest.cpp
     src/map/generator/MapGeneratorPropertyTest.cpp
 )
@@ -1390,6 +1392,7 @@ set(GLOB2_ANDROID_ENGINE_TESTS_0_SOURCES
     src/game/SharedWorkerLifecycleTest.cpp
     src/unit/TrappedUnitLifecycleTest.cpp
     src/unit/UnitContinuationHarness.cpp
+    src/unit/ExplorerHazardFlightTest.cpp
     test/SavegameSafetyHarness.cpp
     test/SaveStateFuzzHarness.cpp
     test/PortableGameHarness.cpp
@@ -1762,6 +1765,7 @@ set(GLOB2_ANDROID_ENGINE_TESTS_12_REQUIRE
 # Group 13.
 set(GLOB2_ANDROID_ENGINE_TESTS_13_SOURCES
     src/map/generator/CombGeneratorTest.cpp
+    src/map/generator/shared/ReliefTest.cpp
     src/map/generator/OrchardCommonsConversionTest.cpp
     src/map/generator/MapGeneratorPropertyTest.cpp
 )

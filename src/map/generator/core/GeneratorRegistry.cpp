@@ -44,6 +44,7 @@
 #include "CanalsGenerator.h"
 #include "PolderGenerator.h"
 #include "OldTownGenerator.h"
+#include "SunkenQuarterGenerator.h"
 #include "AnthillGenerator.h"
 #include "EmojiGenerator.h"
 #include "BraidedRiverGenerator.h"
@@ -77,6 +78,9 @@
 #include "EncircledKingdomGenerator.h"
 #include "WhoAteTheMapGenerator.h"
 #include "HungryMarchesGenerator.h"
+#include "RiftCountryGenerator.h"
+#include "TwinShoresGenerator.h"
+#include "FreeCitiesGenerator.h"
 #endif
 #include <algorithm>
 #include <set>
@@ -222,7 +226,7 @@ const GeneratorRegistry &GeneratorRegistry::builtins()
 											 OPTIONAL_GENERATOR(centralQuarryDefinition()) OPTIONAL_GENERATOR(hiddenOasisDefinition()) OPTIONAL_GENERATOR(drownedForestDefinition()) OPTIONAL_GENERATOR(portageLakesDefinition())
 											 OPTIONAL_GENERATOR(orchardCommonsDefinition()) OPTIONAL_GENERATOR(lastTreelineDefinition()) OPTIONAL_GENERATOR(gauntletDefinition()) OPTIONAL_GENERATOR(faultedCityDefinition()) OPTIONAL_GENERATOR(combDefinition()) OPTIONAL_GENERATOR(encircledKingdomDefinition()) OPTIONAL_GENERATOR(bastionKeysDefinition())
 											 evenGroundDefinition(), OPTIONAL_GENERATOR(marchlandDefinition())
-											 OPTIONAL_GENERATOR(whoAteTheMapDefinition()) OPTIONAL_GENERATOR(ruggedArchipelagoDefinition())
+											 OPTIONAL_GENERATOR(whoAteTheMapDefinition()) OPTIONAL_GENERATOR(riftCountryDefinition()) OPTIONAL_GENERATOR(twinShoresDefinition()) OPTIONAL_GENERATOR(ruggedArchipelagoDefinition())
 											 OPTIONAL_GENERATOR(hungryMarchesDefinition())
 											 OPTIONAL_GENERATOR(contestedCommonsDefinition())
 											 OPTIONAL_GENERATOR(rainShadowDefinition())
@@ -248,6 +252,8 @@ const GeneratorRegistry &GeneratorRegistry::builtins()
 											 OPTIONAL_GENERATOR(riceTerracesDefinition())
 											 OPTIONAL_GENERATOR(locustDefinition())
 											 OPTIONAL_GENERATOR(plantationsDefinition())
+											 OPTIONAL_GENERATOR(sunkenQuarterDefinition())
+											 OPTIONAL_GENERATOR(freeCitiesDefinition())
 											 uniformDefinition()});
 #undef OPTIONAL_GENERATOR
 	return registry;

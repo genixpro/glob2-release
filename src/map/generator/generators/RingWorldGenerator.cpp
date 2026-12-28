@@ -79,7 +79,7 @@ using namespace MapGeneration;
 //   rock, a ring of grass before it) kTorWalk steps' walk from the swarm. Every colony's face holds
 //   the same stone at the same walk (telemetry: ring-world.quarry.nearest-walk); if any colony's tor
 //   fits nowhere, no colony gets one.
-// - The ring road (`ring-road`): trail (Paths: twice the walking speed, buildable, holds nothing, so
+// - The ring road (`ring-road`): trail (Paths: one and a half times the walking speed, buildable, holds nothing, so
 //   no crop ever grows on it or across it) from each colony's doorstep to the next all the way round
 //   the world: the cheapest walk that keeps off the wet farmland, laid before any deposit. Being
 //   permanent, it keeps the belt's loop open whatever grows; openBeltRoad stays as the backstop.
@@ -1639,9 +1639,9 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 					  /*wood=*/int(scaledCount(12, options.wood)),
 					  /*stone=*/int(scaledCount(10, options.stone)), /*algae=*/0,
 					  /*fruit=*/int(scaledCount(3, options.fruit))});
-	// Algae 2 to 5 tiles off the shore, one clump per 90 tiles of that band: beside the beaches it
+	// Algae 2 to 5 tiles off the shore, one clump per 170 tiles of that band: beside the beaches it
 	// needs in order to regrow.
-	seedAlgae(map, context, t, "resources", options.algae, AlgaeBand::shallows(2, 5));
+	seedAlgae(map, context, t, "resources", options.algae, AlgaeBand::shallows(2, 5, 170));
 	// The ground before every quarry face stays open.
 	{
 		const std::vector<unsigned char> front = dilate(t, features.quarry, kTorOpen);
@@ -1903,7 +1903,7 @@ GeneratorDefinition ringWorldDefinition()
 	return {"ring-world",
 			16,
 			"Ring world",
-			6, // 6: one look per role
+			7, // 7: about 25 algae tiles a colony
 			false,
 			// Belt width is the share of the map's breadth the belt covers on average; lake density
 			// is lakes per 4096 tiles of belt; resource islands are counted per 128x128 of map.
@@ -1931,7 +1931,7 @@ GeneratorDefinition ringWorldDefinition()
 			 // from its swarm. Off, no rock and no quarries.
 			 GeneratorControl::toggle("rock-spine", "Rock spine", true, ControlGroup::Layout)
 				 .withSearchValues({0, 1}),
-			 // On, a road (twice the walking speed, buildable, nothing grows on it) runs from colony
+			 // On, a road (one and a half times the walking speed, buildable, nothing grows on it) runs from colony
 			 // to colony all the way round the world.
 			 GeneratorControl::toggle("ring-road", "Ring road", true, ControlGroup::Layout)
 				 .withSearchValues({0, 1}),
@@ -1954,6 +1954,8 @@ GeneratorDefinition ringWorldDefinition()
 			validateWorld,
 			// The belt's start-bearing stretches are periodic along its length, not arranged around
 			// one shared centre, so this is a stamped lattice rather than a repeated wedge.
-			{"terrain:natural", "feature:ocean", "feature:lakes", "feature:mountains", "style:wide-open",
-			 "fairness:stamped-lattice"}};
+			{"terrain:natural", "style:wide-open", "water:dominant", "land:connected",
+			 "access:open", "homes:open", "center:none", "fruit:scattered", "vegetation:moderate",
+			 "economy:balanced", "layout:banded", "feature:lakes", "feature:ocean",
+			 "feature:islands", "feature:mountains", "feature:roads", "fairness:stamped-lattice"}};
 }

@@ -105,7 +105,7 @@ The ambient layer and its fairness guards: `scaledCount`/`scaledShare`, `placeRe
 
 ## Roads
 
-`cheapestRoute` and `openRoad`: the walk that crosses the fewest deposits, with only those cleared; `cheapestWalk`, the same search by any step cost (Symmetric arena's causeway routes); `openColonyRoutes`, the backstop that opens the cheapest way from colony 0's doorstep to any colony it cannot walk to under a `StepCosts` model, clearing deposits and fording water with sand (Everglades), optionally a lane of any radius wide (`clearRoute`) and never through a protected mask (Continents' passes through scree); `connectColonies`, the cheapest walk from colony 0 to every colony it cannot reach opened through deposits alone, never water or a designed wall (Watershed, Braided river); `reserveSandRoute`, a cardinal or eight-neighbour sand approach of explicit tile width with optional positive routing costs, reserved before furnishing without changing water corners or protected terrain; `openTrail`, a colony's trail to a shared objective that bends with a noise field, prefers the gaps between deposits and never clears a protected kit (Central Quarry, Hidden Oasis)
+`cheapestRoute` and `openRoad`: the walk that crosses the fewest deposits, with only those cleared; `bendRoute`, which smooths and bends a walk into a line a road can follow (Hungry Marches, Central Quarry); `cheapestWalk`, the same search by any step cost (Symmetric arena's causeway routes); `openColonyRoutes`, the backstop that opens the cheapest way from colony 0's doorstep to any colony it cannot walk to under a `StepCosts` model, clearing deposits and fording water with sand (Everglades), optionally a lane of any radius wide (`clearRoute`) and never through a protected mask (Continents' passes through scree); `connectColonies`, the cheapest walk from colony 0 to every colony it cannot reach opened through deposits alone, never water or a designed wall (Watershed, Braided river); `reserveSandRoute`, a cardinal or eight-neighbour sand approach of explicit tile width with optional positive routing costs, reserved before furnishing without changing water corners or protected terrain; `openTrail`, a colony's trail to a shared objective that bends with a noise field, prefers the gaps between deposits and never clears a protected kit (Central Quarry, Hidden Oasis)
 
 ## Settlements
 
@@ -150,7 +150,7 @@ Homes built alike: `stampRoundHome`, `homeSwarmSite` and `plantHomeKit` (a round
 
 ## WalkBandStarts
 
-Starts for a natural map round one shared objective, fair by walk rather than by plot: `spreadInWalkBand` (sites spread by walking distance inside a narrow band of walking distance from the objective, with a floor on the straight-line distance, preferring watered ground whose 48-step yield lies between percentiles of a sample, then roomy ground, then any; the walk tried from a ladder of percentiles under a cap in steps) and `firstWalkTerritories` (each tile labelled with the site it walks to first). Central Quarry's isle and Hidden Oasis' gorge mouth
+Starts for a natural map round one shared objective, fair by walk rather than by plot: `spreadInWalkBand` (sites spread by walking distance inside a narrow band of walking distance from the objective, with a floor on the straight-line distance, preferring watered ground whose 48-step yield lies between percentiles of a sample, then roomy ground, then any, or with `sectorLean` one site to each sector round a centre, picked for even food, as Central Quarry does; the walk tried from a ladder of percentiles under a cap in steps) and `firstWalkTerritories` (each tile labelled with the site it walks to first). Central Quarry's isle and Hidden Oasis' gorge mouth
 
 ## DesignCache
 
@@ -202,11 +202,15 @@ Building room as a design decision: `buildableTiles`, `buildAnchors` (every 4x4 
 
 ## Biomes
 
-Kinds of land as data: `BiomeKit` (ponds, stone ring, farmland, wood share, outcrops, groves, cover of wood or stone, a dry reserve of finite crops where nothing regrows, orchard island) with `fertilePlain`, `stoneFortress`, `orchardIsland` and `forest`, and the kinds of real land `farmland`, `woodland`, `savanna`, `barrens` and `highland` (stone scree at 40%, below the percolation threshold, so a range is slow to cross but not a wall); `biomeWorth` (an estimate from the start scorer's weights to share ground by, to be tuned with the fairness tournament); `scaledBiome` (a kit's ambient layers scaled to the map's resource amounts); `sketchBiome` (its ponds, island and ring) and `furnishBiome` (its deposits)
+Kinds of land as data: `BiomeKit` (ponds, stone ring, farmland, wood share, outcrops, groves, cover of wood or stone, a dry reserve of finite crops where nothing regrows, orchard island) with `fertilePlain`, `stoneFortress`, `orchardIsland` and `forest`, and the kinds of real land `farmland`, `cropland`, `woodland`, `rainforest`, `taiga`, `savanna`, `scrub`, `marsh`, `barrens` and `highland` (stone scree at 40%, below the percolation threshold, so a range is slow to cross but not a wall); `biomeWorth` (an estimate from the start scorer's weights to share ground by, to be tuned with the fairness tournament); `scaledBiome` (a kit's ambient layers scaled to the map's resource amounts); `sketchBiome` (its ponds, island and ring) and `furnishBiome` (its deposits)
 
 ## WorldAtlas
 
-Real geography compiled in (see [the world atlas](world-atlas.md)): `LandClass` (ocean, lake, plain, forest, steppe, desert, mountain, tundra, ice) and a river flag per cell, `kAtlasRegions` (the six continents, run-length encoded by `tools/world_atlas.py` from Natural Earth and the Köppen-Geiger climate map), `atlasRegion` and `decodeAtlas`
+Real geography compiled in (see [the world atlas](world-atlas.md)): four rasters a region (`AtlasLayer`: `Class`, `Elevation`, `Rugged`, `Water`), `LandClass` (ocean, lake, plain, cropland, rainforest, forest, taiga, savanna, steppe, shrubland, sand desert, rock desert, salt flat, wetland, tundra, ice) with `atlasLand`, the height bands (`kAtlasElevationMetres`, `atlasElevation`, and `AtlasSea` for the depth of water cells), the ruggedness bands (`kAtlasRuggedMetres`), a river's rank and a volcano flag (`atlasRiverRank`, `atlasVolcano`), `kAtlasRegions` (the six continents, run-length encoded by `tools/world_atlas.py` from Natural Earth, ETOPO 2022, the Köppen-Geiger climate maps and the Copernicus land cover map), `atlasRegion` and `decodeAtlas(region, layer)`
+
+## Relief
+
+Mountain ranges as walls a map can still be played across: `wallRanges` keeps the crest tiles thick enough to be a wall, joins diagonal contacts, and cuts a pass (`RangeWalls::pass`) through the lowest saddle of a height field wherever ground of a given size would otherwise be closed off; smaller pockets join the range. Draw the result with `rockVertices` (Continents)
 
 ## Raster
 
@@ -242,7 +246,7 @@ Named `std::mt19937` streams, `bounded` draws and `shuffle`
 
 ## legacy/Regions, legacy/Distances, legacy/StartingPositions
 
-The older area-grid toolkit: point dispersion (`splitUpPoints`, `splitUpArea`, `divideUpArea`), the legacy distance encoding, `divideUpPlayerLands` and the boot-tile placers `placeStarts`/`placeArchipelagoStarts`. Concrete islands, Isles, Contested commons and the height-field generators still build on it; nothing new should
+The older area-grid toolkit: point dispersion (`splitUpPoints`, `splitUpArea`, `divideUpArea`), the legacy distance encoding, `divideUpPlayerLands` and the boot-tile placers `placeStarts`/`placeArchipelagoStarts`. Concrete islands, Isles and the height-field generators still build on it; nothing new should
 
 See [lifecycle](map-generator-framework.md), [resource placement](resources-and-starts.md) and [adding a generator](adding-a-generator.md).
 

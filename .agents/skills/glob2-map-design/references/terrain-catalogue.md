@@ -45,11 +45,16 @@ catalogue need not run `layBeaches`, and the five above no longer do. Lay a beac
 design wants one; a pale-sand beach where grass meets open water reads well, and the maintainer asked
 for it back on Spider web (a grass-only beach pass there, so tundra and ice still meet the water
 bare). Two consequences:
-- **Algae.** Algae regrows only where sand lies at its probe point, so a coast without sand keeps
-  whatever algae was seeded but grows no more.
+- **Algae.** Algae regrows where any coast lies at its probe point, bare bank or beach alike, but
+  slowly (a tenth of its terrain chance), so seed what the colonies need rather than relying on spread.
 - **Order.** `layBeaches` reacts only to `WATER` and turns every other land vertex beside it into
   sand, including paths, cliffs and lava. If you do keep it, run it before any catalogue terrain is
   drawn, and draw walls, decks and bridges after it.
+- **Food.** A beach and a sand ford both held growth back; bare banks and path fords do not. Dropping
+  them on Hungry Marches raised its fields' summed growth potential by 30 to 90% with the rules
+  unchanged (2026-12-25). Measure before and after, and when the old level is the design, take the
+  wettest ground out of cultivation instead of putting sand back: a muddy shore (Rough, in the dark
+  mud look; the pale mudflat reads as a beach) of uneven width between water and crop returned it.
 
 ## Design on mechanics, paint the climate last
 
@@ -82,8 +87,8 @@ very last step with `paintClimate` ([Climates.h](../../../../src/map/generator/s
 
 ## Walls on vertices
 
-A tile is blocked once two of its four corners are, and a tile whose corners mix two rule profiles is
-never buildable. A stone wall was one tile thick. Drawn naively on vertices, the same wall blocks a
+A tile is blocked once two of its four corners are, and a tile with any unbuildable corner is
+unbuildable. A stone wall was one tile thick. Drawn naively on vertices, the same wall blocks a
 row on each side, and every tile beside it becomes an unbuildable seam. Use
 `wallVertices(tiles, &keepOpen, &strict)` from [Walls.h](../../../../src/map/generator/shared/Walls.h):
 
@@ -167,8 +172,7 @@ The first answer, barren bases, overshot.
   of the variants for a player's home base are paved over end to end... I wanted the paved section
   to be in the center, and for the wings to have farmable areas for wheat and wood"). Draw a home as
   grass with a paved centre (`paveCore`), give its wings water of their own (a pond each side) and
-  seed fields there, and keep scrub off the town district: a scrub patch beside the swarm leaves an
-  unbuildable seam that pushes the swarm off its anchor.
+  seed fields there, and keep scrub off the town district.
 - **Bases whose food grows on farms** (Carousel, Switchbacks, Gauntlet) are still the climate's
   barren ground with a paved square round the swarm: their farms are dedicated, walled areas.
 - **A themed fertile home** can read well: Maze's keeps are spring meadow throughout.

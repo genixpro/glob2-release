@@ -155,8 +155,8 @@ bool quayed(int kind)
 // garden's pond and loam beds, the quarry's outcrop, the pad (4 tiles square, paved), how far apart a
 // hamlet's two pads stand, the share of a woodlot, wheatfield or garden under its crop, and the
 // piazza paved round every home's swarm: wide enough that the ring of tiles round the swarm's
-// footprint, where its workers stand, is pure paving (a paving-grass seam is never buildable, and
-// at 3.5 it cost the swarm its central site and half its worker room).
+// footprint, where its workers stand, is pure paving (tuned
+// when paving-grass seams could not be built on; at 3.5 they cost the swarm its central site).
 constexpr double kLakeRadius = 3.5, kOrchardPond = 2.5, kMarshRadius = 4.5, kMarshCore = 3.2;
 constexpr double kGardenPond = 2.0, kGardenBeds = 6.5, kQuarryRock = 2.5, kPiazzaRadius = 4.6;
 constexpr int kPadSize = 4, kPadsApart = 10, kCoverPercent = 60;
@@ -1166,7 +1166,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 			break;
 		}
 	}
-	seedAlgae(map, context, t, "canals-algae", o.algae, AlgaeBand::anyWater(25));
+	seedAlgae(map, context, t, "canals-algae", o.algae, AlgaeBand::anyWater(210));
 	secureStartingCrops(game, context, t);
 	reopenCrampedStarts(game, context, {o.wheat, o.wood, o.stone, o.algae, o.fruit});
 	// The bridges join every colony to the first; only deposits could close the way, so only those
@@ -1260,7 +1260,7 @@ GeneratorDefinition canalsDefinition()
 		// Revision 10: Canals 2.0, the lagoon city on the terrain catalogue (quays, boardwalk
 		// bridges, paved campi, terrain walls, marshes, gardens and the grand canal).
 		// Revision 11: every starting tower opens with full bullets and a full stone reserve.
-		11,
+		12, // 12: about 25 algae tiles a colony
 		false,
 		// Blocks of 24 give a 256 map about a hundred blocks; a canal of 3 corners (two tiles of
 		// water) is sealed against diagonal steps and is reached by a level-2 tower, one upgrade
@@ -1297,5 +1297,10 @@ GeneratorDefinition canalsDefinition()
 		true,
 		designFailure<design>,
 		validateWorld,
-		{"terrain:urban", "feature:canals", "feature:bridges", "style:tight-building"}};
+		{"terrain:urban", "style:tight-building", "style:sprawling", "water:moderate",
+		 "land:shared-islands", "access:chokepoints", "homes:defined", "center:none",
+		 "fruit:scattered", "vegetation:lush", "economy:rich-wheat", "layout:grid", "feature:lakes",
+		 "feature:canals", "feature:moats", "feature:islands", "feature:orchard",
+		 "feature:farmland", "feature:hedges", "feature:stone-walls", "feature:bridges",
+		 "feature:hexagons"}};
 }

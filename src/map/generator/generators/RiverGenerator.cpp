@@ -600,6 +600,7 @@ HeightFieldOptions riverField(const GenerationRequest &request)
 	terrain.stone = 100;
 	terrain.hilltopStone = false;
 	terrain.paintStone = false;
+	terrain.shallowsPerAlgaeClump = 165;
 	return terrain;
 }
 
@@ -1071,12 +1072,14 @@ GeneratorDefinition riverDefinition()
 			"river",
 			2,
 			"River",
-			9, // 9: one look per role
+			10, // 10: about 25 algae tiles a colony
 			false,
 			std::move(controls),
 			generate,
 			true,
 			nullptr,
 			validateWorld,
-			{"terrain:natural", "feature:river", "style:wide-open"}};
+			{"terrain:natural", "style:wide-open", "water:abundant", "land:connected",
+			 "access:open", "homes:open", "center:water", "fruit:scattered", "vegetation:moderate",
+			 "economy:balanced", "layout:banded", "feature:river", "feature:desert"}};
 }

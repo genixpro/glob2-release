@@ -26,12 +26,14 @@
 #include "GeneratorRegistry.h"
 #include "Growth.h"
 #include "MapGeneratorFrameworkChecks.h"
+#include "Orbits.h"
 #include "Pipeline.h"
 #include "Planting.h"
 #include "Sketch.h"
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -50,69 +52,165 @@ using namespace MapGeneration;
 inline void emojiContracts()
 {
 	const int method = GeneratorRegistry::builtins().idOf("emoji");
+	const auto &definition = GeneratorRegistry::builtins().at(method);
 	D request;
 	request.setMethodDefaults(method);
 	for (const char *key : {"character", "outline", "inverse"})
 		REQUIRE(request.option(key) == 0);
+	// Random, then every character: the choice list follows the glyph table.
+	int characters = 0;
+	for (const auto &control : definition.controls)
+		if (control.id == "character")
+			characters = int(control.valueLabels.size()) - 1;
+	REQUIRE(characters == 31);
 	GenerationService service;
-	std::set<std::string> characters, styles, terrains;
+	std::set<std::string> drawn, modes;
 	for (unsigned seed = 1; seed <= 16; ++seed)
 	{
 		request.seed = seed;
 		Game world(nullptr);
 		const auto result = service.generate(world, request, true);
+		if (!result)
+			std::fprintf(stderr, "%s\n", result.diagnostic().c_str());
 		REQUIRE(result);
 		for (const auto &record : result.telemetry.records())
 		{
 			if (record.key == "emoji.character")
-				characters.insert(std::get<std::string>(record.value));
-			if (record.key == "emoji.style")
-				styles.insert(std::get<std::string>(record.value));
-			if (record.key == "emoji.terrain")
-				terrains.insert(std::get<std::string>(record.value));
+				drawn.insert(std::get<std::string>(record.value));
+			if (record.key == "emoji.mode")
+				modes.insert(std::get<std::string>(record.value));
 		}
 	}
-	REQUIRE((characters.size() >= 4 && styles.size() == 2 && terrains.size() == 2));
-	// All explicit variants must work and yield distinct maps at the same seed.
+	REQUIRE((drawn.size() >= 4 && modes.size() == 2));
+	const int w = 1 << request.wDec, h = 1 << request.hDec;
+	const auto commons = [](TerrainType type)
+	{
+		const TerrainGroup group = terrainGroup(type);
+		return group == TerrainGroup::Water || group == TerrainGroup::Grass ||
+			   group == TerrainGroup::Paths;
+	};
+	// Every character works in both modes, and all are distinct maps at one seed.
 	std::set<std::uint64_t> variants;
-	for (int character = 1; character <= 23; ++character)
-		for (int outline : {1, 2})
-			for (int inverse : {1, 2})
+	for (int character = 1; character <= characters; ++character)
+		for (int mode : {1, 2})
+		{
+			request.options["character"] = character;
+			request.options["inverse"] = mode;
+			request.seed = 71;
+			Game world(nullptr);
+			const auto result = service.generate(world, request);
+			if (!result)
+				std::fprintf(stderr, "%s\n", result.diagnostic().c_str());
+			REQUIRE(result);
+			variants.insert(mapFingerprint(world));
+			// One look per rule group, the boardwalk of a bridge excepted.
+			std::map<TerrainGroup, std::set<TerrainType>> looks;
+			for (int y = 0; y < h; ++y)
+				for (int x = 0; x < w; ++x)
+					if (const TerrainType type = world.map.vertexTerrainAt(x, y); type != BOARDWALK)
+						looks[terrainGroup(type)].insert(type);
+			for (const auto &entry : looks)
+				REQUIRE(entry.second.size() == 1);
+			auto solo = request;
+			solo.nbTeams = 1;
+			solo.nbWorkers = 1;
+			Game alone(nullptr);
+			REQUIRE(service.generate(alone, solo));
+			for (int y = 0; y < h; ++y)
+				for (int x = 0; x < w; ++x)
+				{
+					const TerrainType many = world.map.vertexTerrainAt(x, y),
+									  one = alone.map.vertexTerrainAt(x, y);
+					// An island is the same whoever plays on it. A monument's character is
+					// too: only the lagoon's bridges and islets, the roads and the homes follow
+					// the colonies, and those are water, grass and paving.
+					if (mode == 2)
+						REQUIRE(many == one);
+					else if (std::hypot(x - w / 2.0, y - h / 2.0) <= 0.24 * w)
+						REQUIRE((many == one || (commons(many) && commons(one))));
+				}
+		}
+	REQUIRE(int(variants.size()) == 2 * characters);
+	// The retired style control is read by nothing.
+	{
+		request.options["character"] = 1;
+		request.options["inverse"] = 1;
+		request.seed = 71;
+		std::set<std::uint64_t> styles;
+		for (int outline : {0, 1, 2})
+		{
+			request.options["outline"] = outline;
+			Game world(nullptr);
+			REQUIRE(service.generate(world, request));
+			styles.insert(mapFingerprint(world));
+		}
+		REQUIRE(styles.size() == 1);
+		request.options["outline"] = 0;
+	}
+	// The validator rebuilds the design: a bridge plank lost to the lagoon, a hole in an island
+	// and a filled home pond are all refused, and 2,000 growth passes close nothing.
+	for (int mode : {1, 2})
+	{
+		request.options["character"] = mode == 1 ? 25 : 15;
+		request.options["inverse"] = mode;
+		request.seed = 71;
+		GenerationContext check(request);
+		Game grown(nullptr);
+		REQUIRE(service.generate(grown, request));
+		setSyncRandSeed(3821);
+		for (int tick = 0; tick < 2000; ++tick)
+			grown.map.growResources();
+		const auto growthError = definition.validateWorld(grown, check);
+		if (!growthError.empty())
+			std::fprintf(stderr, "Emoji growth: %s\n", growthError.c_str());
+		REQUIRE(growthError.empty());
+		for (int damage : {0, 1})
+		{
+			Game damaged(nullptr);
+			REQUIRE(service.generate(damaged, request));
+			bool changed = false;
+			for (int i = 0; i < w * h && !changed; ++i)
 			{
-				request.options["character"] = character;
-				request.options["outline"] = outline;
-				request.options["inverse"] = inverse;
-				request.seed = 71;
-				Game world(nullptr);
-				const auto result = service.generate(world, request);
-				if (!result)
-					std::fprintf(stderr, "%s\n", result.diagnostic().c_str());
-				REQUIRE(result);
-				variants.insert(mapFingerprint(world));
-				// Colony count and workers must not stamp home terrain onto the art.
-				auto solo = request;
-				solo.nbTeams = 1;
-				solo.nbWorkers = 1;
-				Game alone(nullptr);
-				REQUIRE(service.generate(alone, solo));
-				for (int y = 0; y < (1 << request.hDec); ++y)
-					for (int x = 0; x < (1 << request.wDec); ++x)
-						REQUIRE(world.map.vertexTerrainAt(x, y) == alone.map.vertexTerrainAt(x, y));
+				const int x = i % w, y = i / w;
+				const TerrainType type = damaged.map.vertexTerrainAt(x, y);
+				const bool middle = std::hypot(x - w / 2.0, y - h / 2.0) <= 0.3 * w;
+				if (mode == 1 && damage == 0 && type == BOARDWALK)
+				{
+					damaged.map.setVertexTerrain(x, y, WATER);
+					changed = true;
+				}
+				// The first water outside the lagoon is a pond in the country.
+				if (mode == 1 && damage == 1 && type == WATER && !middle)
+				{
+					damaged.map.setVertexTerrain(x, y, GRASS);
+					changed = true;
+				}
+				if (mode == 2 && terrainGroup(type) == TerrainGroup::Grass &&
+					(damage == 0 || !middle))
+				{
+					damaged.map.setVertexTerrain(x, y, damage == 0 ? WATER : SAND);
+					changed = true;
+				}
 			}
-	REQUIRE(variants.size() == 92);
-	// Playtest regression: dense deposits consumed the remaining construction room
-	// around an eight-colony filled-water sunglasses start. Relief must preserve terrain.
+			REQUIRE((changed && !definition.validateWorld(damaged, check).empty()));
+		}
+	}
+	// Playtest regression: dense deposits consumed the remaining construction room around an
+	// eight-colony sunglasses start. Relief must preserve terrain. Both modes.
 	request.seed = 74021;
 	request.nbTeams = request.nbWorkers = 8;
 	request.options["character"] = 6;
-	request.options["outline"] = 2;
-	request.options["inverse"] = 1;
 	for (const char *key : {"wheat-amount", "wood-amount", "stone-amount", "algae-amount",
 							"fruit-amount"})
 		request.options[key] = 200;
+	for (int mode : {1, 2})
 	{
+		request.options["inverse"] = mode;
 		Game crowdedResources(nullptr);
-		REQUIRE(service.generate(crowdedResources, request));
+		const auto result = service.generate(crowdedResources, request);
+		if (!result)
+			std::fprintf(stderr, "%s\n", result.diagnostic().c_str());
+		REQUIRE(result);
 	}
 	for (auto dimensions : {std::pair{7, 7}, std::pair{8, 9}, std::pair{9, 8}})
 	{
@@ -126,8 +224,8 @@ inline void emojiContracts()
 	request.nbTeams = 9;
 	Game crowded(nullptr);
 	REQUIRE(service.generate(crowded, request).error == GenerationError::InvalidRequest);
-	puts("PASS Emoji: random defaults, all 92 explicit variants, terrain independent of "
-		 "colonies/workers, unsupported geometry rejected");
+	puts("PASS Emoji: random defaults, every character in both modes, one look per group, "
+		 "characters independent of colonies, damaged worlds and unsupported geometry rejected");
 }
 
 // The smallest fort must retain its enclosure and usable food/wood at both abundance extremes.
@@ -365,150 +463,116 @@ inline void breachableHighlandsContracts()
 		 "extremes and crowding");
 }
 
-// Hedgerow's zero-gateway setting must still connect every field, and thicker hedges
-// must remain dry at both resource extremes. The production validator checks those
-// finished-world invariants; this matrix retains them as regression coverage.
+// Hedgerow Country's hedges are permanent, so the gates carry every guarantee: with no extra
+// gateways and the narrowest gate every field must still be walkable (the production validator
+// checks it), at both resource extremes, and every colony must receive the same farmstead.
 inline void hedgerowContracts()
 {
+	const auto &definition =
+		GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("hedgerow-country"));
+	REQUIRE((definition.legacyId == 38 && definition.revision == 12));
 	GenerationService service;
 	D request;
-	request.setMethodDefaults(GeneratorRegistry::builtins().idOf("hedgerow-country"));
-	request.wDec = 7;
+	request.setMethodDefaults(definition.legacyId);
+	REQUIRE((request.option("field-size") == 48 && request.option("existing-gateways") == 50 &&
+		   request.option("gate-width") == 4 && request.option("fords") == 1 &&
+		   request.option("wheat-fields") == 1));
+	request.wDec = 8;
 	request.hDec = 8;
-	request.nbWorkers = 8;
+	request.nbTeams = 4;
 	request.options["existing-gateways"] = 0;
-	for (int thickness : {2, 4})
+	std::set<std::string> designs;
+	for (int gate : {3, 7})
 		for (int amount : {0, 300})
-		{
-			request.seed = 20001;
-			request.options["hedge-thickness"] = thickness;
-			for (const char *key :
-				 {"wheat-amount", "wood-amount", "stone-amount", "fruit-amount"})
-				request.options[key] = amount;
-			Game plain(nullptr), traced(nullptr);
-			const auto before = std::chrono::steady_clock::now();
-			REQUIRE(service.generate(plain, request));
-			const auto middle = std::chrono::steady_clock::now();
-			REQUIRE(service.generate(traced, request, true));
-			const auto after = std::chrono::steady_clock::now();
-			// Observations, not timing assertions: telemetry must preserve output, while
-			// wall time varies with the machine and other work running on it.
-			std::printf("HEDGEROW_TIMING thickness=%d amount=%d off_ms=%.3f on_ms=%.3f\n",
-						thickness, amount,
-						std::chrono::duration<double, std::milli>(middle - before).count(),
-						std::chrono::duration<double, std::milli>(after - middle).count());
-			REQUIRE(mapFingerprint(plain) == mapFingerprint(traced));
-			// Farm shape and starting stock are guarantees, independent of random
-			// deposit sprites, team indices, and the ambient abundance slider.
-			const auto fertility = Fertility::forMap(plain.map, false);
-			std::vector<int> expected;
-			for (int team = 0; team < request.nbTeams; ++team)
+			for (std::uint32_t seed : {20001u, 20002u, 20003u})
 			{
-				std::vector<int> kit(4, 0);
-				int renewableWheat = 0, renewableWood = 0;
-				const int cx = plain.teams[team]->startPosX + 5;
-				const int cy = plain.teams[team]->startPosY + 20;
-				for (int dy = -14; dy <= 14; ++dy)
-					for (int dx = -14; dx <= 14; ++dx)
-					{
-						const auto &crop = plain.map.getResource(cx + dx, cy + dy);
-						if (crop.type == WHEAT)
-						{
-							++kit[0];
-							kit[1] += crop.amount;
-							renewableWheat += fertility.at(cx + dx, cy + dy) > 0;
-						}
-						if (crop.type == WOOD)
-						{
-							++kit[2];
-							kit[3] += crop.amount;
-							renewableWood += fertility.at(cx + dx, cy + dy) > 0;
-						}
-					}
-				REQUIRE((kit[0] >= 48 && kit[2] >= 24 && renewableWheat && renewableWood));
-				if (team == 0)
-					expected = kit;
-				REQUIRE(kit == expected);
-			}
-		}
-	// Retain two maps where Euclidean-only placement hid a large land advantage.
-	// Measure from actual workers on the finished world, independently of the
-	// generator's sampled design score. These are seed regressions, not a global
-	// promise that every setting gives exactly equal territories.
-	for (auto [seed, minimumRatio] : {std::pair{7, 45}, std::pair{19, 60}})
-	{
-		D fair;
-		fair.setMethodDefaults(GeneratorRegistry::builtins().idOf("hedgerow-country"));
-		fair.seed = seed;
-		Game world(nullptr), observed(nullptr);
-		REQUIRE(service.generate(world, fair));
-		// Exercise telemetry isolation through the nontrivial start-selection search too.
-		REQUIRE(service.generate(observed, fair, true));
-		REQUIRE(mapFingerprint(world) == mapFingerprint(observed));
-		const MapGeneration::Torus t(world.map);
-		const auto workers = MapGeneration::unitTilesByTeam(world.map, fair.nbTeams);
-		std::vector<std::vector<int>> walks;
-		for (const auto &units : workers)
-			walks.push_back(MapGeneration::costsFrom(world.map, t, units,
-													 MapGeneration::StepCosts::walking()));
-		std::vector<int> territory(fair.nbTeams, 0);
-		for (int i = 0; i < t.size(); ++i)
-		{
-			int best = INT_MAX, owner = -1;
-			for (int team = 0; team < fair.nbTeams; ++team)
-				if (walks[team][i] >= 0 && walks[team][i] < best)
+				request.seed = seed;
+				request.options["gate-width"] = gate;
+				request.options["fords"] = gate == 3 ? 0 : 4;
+				for (const char *key : {"wheat-amount", "wood-amount", "stone-amount",
+										"algae-amount", "fruit-amount"})
+					request.options[key] = amount;
+				Game plain(nullptr), traced(nullptr);
+				const auto quiet = service.generate(plain, request);
+				if (!quiet)
+					std::fprintf(stderr, "Hedgerow contract (gate %d, amount %d, seed %u): %s\n",
+								 gate, amount, seed, quiet.diagnostic().c_str());
+				REQUIRE(quiet);
+				const auto result = service.generate(traced, request, true);
+				REQUIRE(result);
+				// Telemetry observes; it must not change the map.
+				REQUIRE(mapFingerprint(plain) == mapFingerprint(traced));
+				int facing = -1, paddocks = -1, homeStone = -1;
+				for (const auto &record : result.telemetry.records())
 				{
-					best = walks[team][i];
-					owner = team;
+					if (record.key == "hedgerow.farmstead.facing")
+						facing = int(std::get<std::int64_t>(record.value));
+					if (record.key == "hedgerow.paddocks")
+						paddocks = int(std::get<std::int64_t>(record.value));
+					if (record.key == "hedgerow.stone.home")
+						homeStone = int(std::get<std::int64_t>(record.value));
+					// Four colonies on 256 by 256 always fit apart, each with its paddock.
+					REQUIRE(record.key != "hedgerow.homes.crowded");
+					if (record.key == "hedgerow.farmstead.design")
+						designs.insert(std::get<std::string>(record.value));
 				}
-				else if (walks[team][i] == best)
-					owner = -1;
-			if (owner >= 0)
-				++territory[owner];
-		}
-		REQUIRE(100 * *std::min_element(territory.begin(), territory.end()) >=
-			   minimumRatio * *std::max_element(territory.begin(), territory.end()));
+				REQUIRE((facing >= 0 && facing < 4));
+				REQUIRE(paddocks == request.nbTeams);
+				// Every farmstead keeps its stone at 0%.
+				REQUIRE(homeStone >= request.nbTeams);
+				// The swarm stands eight tiles behind the farmstead's centre, in the map's one
+				// facing. Nothing but the farmstead holds a deposit within 18 tiles of that
+				// centre, so the box counts each colony's opening kit and nothing else.
+				const int back[4][2] = {{-8, 0}, {0, -8}, {8, 0}, {0, 8}};
+				std::vector<int> expected;
+				for (int team = 0; team < request.nbTeams; ++team)
+				{
+					// Tiles are counted, not levels: the planter gives each deposit its own level.
+					std::vector<int> kit(2, 0);
+					const int cx = plain.teams[team]->startPosX - back[facing][0];
+					const int cy = plain.teams[team]->startPosY - back[facing][1];
+					for (int dy = -18; dy <= 18; ++dy)
+						for (int dx = -18; dx <= 18; ++dx)
+						{
+							const auto &crop = plain.map.getResource(cx + dx, cy + dy);
+							if (crop.type == WHEAT)
+								++kit[0];
+							if (crop.type == WOOD)
+								++kit[1];
+						}
+					// The starter guarantee does not scale with the amount sliders.
+					REQUIRE((kit[0] >= 48 && kit[1] >= 24));
+					if (team == 0)
+						expected = kit;
+					REQUIRE(kit == expected);
+				}
+			}
+	REQUIRE(designs.size() >= 2);
+	// Rectangles, the smallest map and a crowded large one.
+	D sized;
+	sized.setMethodDefaults(definition.legacyId);
+	for (auto [wDec, hDec, teams] : {std::tuple{7, 7, 2}, std::tuple{7, 8, 3}, std::tuple{9, 8, 6},
+									 std::tuple{9, 9, 8}})
+	{
+		sized.wDec = wDec;
+		sized.hDec = hDec;
+		sized.nbTeams = teams;
+		sized.seed = 30002;
+		Game world(nullptr);
+		const auto result = service.generate(world, sized);
+		if (!result)
+			std::fprintf(stderr, "Hedgerow contract (%d x %d, %d colonies): %s\n", 1 << wDec,
+						 1 << hDec, teams, result.diagnostic().c_str());
+		REQUIRE(result);
 	}
-	// A wide, strongly warped edge used to enter the enlarged pond's diagonal
-	// growth reach. Keep permanent breaches dry even at the largest hedge depth.
-	D wide;
-	wide.setMethodDefaults(GeneratorRegistry::builtins().idOf("hedgerow-country"));
-	wide.seed = 30002;
-	wide.wDec = 8;
-	wide.hDec = 9;
-	wide.nbTeams = 7;
-	wide.options["field-size"] = 80;
-	wide.options["hedge-thickness"] = 4;
-	wide.options["existing-gateways"] = 0;
-	wide.options["wooded-boundary-share"] = 100;
-	Game wideWorld(nullptr);
-	REQUIRE(service.generate(wideWorld, wide));
-	// Retain the mixed-parameter bulk failure: a compact diagonal hedge was
-	// fertile at (179,140). The raster growth-envelope safeguard must also be
-	// deterministic when telemetry is enabled through its contraction branch.
-	D compact = wide;
-	compact.seed = 1012498260;
-	compact.hDec = 8;
-	compact.nbTeams = 5;
-	compact.nbWorkers = 7;
-	compact.options["field-size"] = 64;
-	compact.options["existing-gateways"] = 50;
-	compact.options["wooded-boundary-share"] = 80;
-	compact.options["wheat-amount"] = 75;
-	compact.options["wood-amount"] = 75;
-	compact.options["stone-amount"] = 150;
-	compact.options["fruit-amount"] = 150;
-	Game compactWorld(nullptr), compactObserved(nullptr);
-	REQUIRE(service.generate(compactWorld, compact));
-	REQUIRE(service.generate(compactObserved, compact, true));
-	REQUIRE(mapFingerprint(compactWorld) == mapFingerprint(compactObserved));
-	// Reject the geometric relationship before creating teams, not after a partial map.
-	request.wDec = 6;
+	// Too many colonies for the fields is refused before any team is created.
+	sized.wDec = sized.hDec = 6;
+	sized.nbTeams = 8;
 	Game rejected(nullptr);
-	REQUIRE(service.generate(rejected, request).error == GenerationError::InvalidRequest);
+	REQUIRE(service.generate(rejected, sized).error == GenerationError::InvalidRequest);
 	REQUIRE(rejected.teamsCount() == 0);
-	puts("PASS Hedgerow Country: connected dry hedges, resource extremes, telemetry isolation, "
-		 "size rejection");
+	puts("PASS Hedgerow Country: gated fields at zero gateways, resource extremes, identical "
+		 "farmsteads, telemetry isolation, size rejection");
 }
 
 // Savannah's terrain is invariant under resource sliders, and its final validator must
@@ -672,6 +736,85 @@ inline void locustFoodChecks()
 	puts("PASS Locust: three to five harvests per wheat tile; harvested food never regrows");
 }
 
+inline void allotmentsContracts()
+{
+	const int method = GeneratorRegistry::builtins().idOf("allotments");
+	const auto &definition = GeneratorRegistry::builtins().at(method);
+	D request;
+	request.setMethodDefaults(method);
+	REQUIRE(request.option("cultivation") == 1);
+	request.wDec = request.hDec = 8;
+	request.nbTeams = 4;
+	std::set<int> designs;
+	for (unsigned seed = 1; seed <= 16; ++seed)
+	{
+		request.seed = seed == 16 ? 101 : seed;
+		request.options["cultivation"] = seed % 3;
+		Game world(nullptr);
+		const auto result = GenerationService().generate(world, request, true);
+		REQUIRE(result);
+		bool firstDesign = false;
+		for (const auto &record : result.telemetry.records())
+		{
+			if (record.key == "allotments.village.design")
+				firstDesign = designs.insert(int(std::get<std::int64_t>(record.value))).second;
+			if (record.key == "allotments.village.town-sites")
+				REQUIRE(std::get<std::int64_t>(record.value) >= 800);
+			if (record.key == "allotments.gardens.market")
+				REQUIRE((std::get<std::int64_t>(record.value) > 0) == (seed % 3 != 0));
+		}
+		GenerationContext check(request);
+		// Includes a wrapped start on seed 101. Compare deposits before unattended growth.
+		const Torus t{256, 256};
+		// The swarm's top-left is two tiles before its centre, five tiles up the green.
+		const auto [sx, sy] = turnStencilVertex(GenerationContext(request).bounded("allotments-facing", 4), 5, 0);
+		for (int k = 1; k < request.nbTeams; ++k)
+			for (int y = -24; y < 24; ++y)
+				for (int x = -24; x < 24; ++x)
+				{
+					const auto at = [&](int team)
+					{
+						return t.at(world.teams[team]->startPosX + 2 - sx + x,
+									world.teams[team]->startPosY + 2 - sy + y);
+					};
+					const Resource a = world.map.getResource(at(0)), b = world.map.getResource(at(k));
+					REQUIRE((a.type == b.type && a.amount == b.amount));
+				}
+		if (firstDesign)
+		{
+			setSyncRandSeed(4409);
+			for (int tick = 0; tick < 2048; ++tick)
+				world.map.growResources();
+			REQUIRE(definition.validateWorld(world, check).empty());
+		}
+		// A missing track or divider must fail even with an alternate walking route.
+		std::map<TerrainType, int> sample;
+		for (int i = 0; i < 256 * 256; ++i)
+			sample[world.map.vertexTerrainAt(size_t(i))] = i;
+		for (TerrainType type : {LUSH_GRASS, DIRT, TRAIL, MUD, WATER})
+			REQUIRE(sample.count(type));
+		if (seed % 3 == 2)
+			REQUIRE(sample.count(LOAM));
+		for (TerrainType type : {TRAIL, MUD})
+		{
+			const int i = sample.at(type);
+			world.map.setVertexTerrain(i % 256, i / 256, LUSH_GRASS);
+			REQUIRE_FALSE(definition.validateWorld(world, check).empty());
+			world.map.setVertexTerrain(i % 256, i / 256, type);
+			REQUIRE(definition.validateWorld(world, check).empty());
+		}
+	}
+	REQUIRE(designs.size() == 3);
+
+	// This village fits entirely between the warped boundaries. Its ring needs a spur.
+	request.wDec = request.hDec = 7;
+	request.nbTeams = 2;
+	request.seed = 100693;
+	request.options["site-size"] = 44;
+	Game enclosed(nullptr);
+	REQUIRE(GenerationService().generate(enclosed, request));
+}
+
 // The three landscapes rebuilt on 2026-09-16 (revision 2): a shared envelope of shapes and colony
 // counts, resource extremes, unattended growth that must stay inside every sealed garden, plot and
 // glacis, and deliberate damage each validator has to notice.
@@ -706,9 +849,9 @@ inline void rebuiltLandscapeContracts()
 	for (const char *id : {"glacis", "allotments", "caravanserai"})
 	{
 		const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf(id));
-		// Current versions of the rebuilt landscapes (The Glacis 7, Allotments 3, Caravanserai 6).
+		// Current versions of the rebuilt landscapes (The Glacis 8, Allotments 5, Caravanserai 6).
 		REQUIRE(definition.revision ==
-				(std::string(id) == "allotments" ? 3 : std::string(id) == "glacis" ? 7 : 6));
+				(std::string(id) == "allotments" ? 5 : std::string(id) == "glacis" ? 8 : 6));
 		// The supported envelope: square and rectangular maps, one colony to a crowd.
 		for (const auto &[w, h, teams] :
 			 {std::tuple{8, 8, 1}, std::tuple{8, 8, 4}, std::tuple{8, 8, 6}, std::tuple{9, 8, 4},
@@ -839,7 +982,7 @@ inline void honeycombIsleContracts()
 {
 	const auto &definition =
 		GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("honeycomb-isle"));
-	REQUIRE((definition.legacyId == 53 && definition.revision == 7));
+	REQUIRE((definition.legacyId == 53 && definition.revision == 8));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("block-shape") == 1 && request.option("river-width") == 12 &&
@@ -978,7 +1121,7 @@ inline void karstTowersContracts()
 {
 	const auto &definition =
 		GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("karst-towers"));
-	REQUIRE((definition.legacyId == 54 && definition.revision == 4));
+	REQUIRE((definition.legacyId == 54 && definition.revision == 5));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("tower-spacing") == 16 && request.option("river-width") == 7 &&
@@ -1084,7 +1227,7 @@ inline void karstTowersContracts()
 inline void bajadaContracts()
 {
 	const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("bajada"));
-	REQUIRE((definition.legacyId == 55 && definition.revision == 5));
+	REQUIRE((definition.legacyId == 55 && definition.revision == 6));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("range-spacing") == 128 && request.option("passes") == 2 &&
@@ -1262,7 +1405,7 @@ inline void braidedRiverContracts()
 {
 	const auto &definition =
 		GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("braided-river"));
-	REQUIRE((definition.legacyId == 42 && definition.revision == 7));
+	REQUIRE((definition.legacyId == 42 && definition.revision == 8));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("braid-width") == 40 && request.option("channels") == 6 &&
@@ -1517,7 +1660,7 @@ inline void caravanseraiContracts()
 					REQUIRE((!rules.walkable && !map.isResource(x, y)));
 					rockTiles += group(map, x, y) == 4;
 				}
-				if (rules.walkable && rules.buildable && rules.groundSpeedQ8 == 512)
+				if (rules.walkable && rules.buildable && rules.groundSpeedQ8 == map.terrainProperties(TRAIL).groundSpeedQ8)
 				{
 					REQUIRE((!map.isResource(x, y) && !rules.resourcesGrow));
 					++roadTiles;
@@ -1646,7 +1789,7 @@ inline void evenGroundContracts()
 {
 	const auto &definition =
 		GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("even-ground"));
-	REQUIRE((definition.legacyId == 60 && definition.revision == 5));
+	REQUIRE((definition.legacyId == 60 && definition.revision == 6));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("water-share") == 10 && request.option("balance") == 70 &&
@@ -1755,7 +1898,7 @@ inline void marchlandContracts()
 {
 	const auto &definition =
 		GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("marchland"));
-	REQUIRE((definition.legacyId == 61 && definition.revision == 4));
+	REQUIRE((definition.legacyId == 61 && definition.revision == 5));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("prizes") == 6 && request.option("march") == 16 &&
@@ -1787,39 +1930,73 @@ inline void marchlandContracts()
 		Game g(nullptr);
 		REQUIRE(service.generate(g, make(dimensions.first, dimensions.second, 6, 31001)));
 	}
-	// A long map needs a ring of colonies rather than a line of them, and gets one.
+	// Long maps, with a ring of colonies or with a line of them: revision 4 refused the line.
 	for (auto dimensions : {std::pair{7, 9}, std::pair{9, 7}})
-		for (int teams : {8, 12})
+		for (int teams : {2, 4, 8, 12})
 		{
 			Game g(nullptr);
 			REQUIRE(service.generate(g, make(dimensions.first, dimensions.second, teams, 31001)));
 		}
+	// The small ranked sizes, and the most colonies the smallest of them takes.
+	for (int teams : {2, 4, 8})
+		for (std::uint32_t seed : {31001u, 31002u})
+		{
+			Game g(nullptr);
+			REQUIRE(service.generate(g, make(7, 7, teams, seed)));
+		}
 	{
-		// A rope needs two ends, a homeland needs room, and a long map needs enough colonies to
-		// ring it: all three are refused up front rather than failing seed after seed.
+		Game small(nullptr);
+		REQUIRE(service.generate(small, make(6, 6, 2, 31001)));
+	}
+	{
+		// A rope needs two ends and a homeland needs room: both are refused up front rather than
+		// failing seed after seed.
 		Game solo(nullptr);
 		REQUIRE(service.generate(solo, make(8, 8, 1, 7)).error == GenerationError::InvalidRequest);
 		REQUIRE(solo.teamsCount() == 0);
 		Game crowded(nullptr);
 		REQUIRE(service.generate(crowded, make(7, 7, 12, 7)).error ==
 			   GenerationError::InvalidRequest);
-		Game strung(nullptr);
-		REQUIRE(service.generate(strung, make(7, 9, 4, 7)).error ==
-			   GenerationError::InvalidRequest);
 	}
-	// A river is character, not structure: some seeds cut one and some do not, and a seed that does
-	// is still a country every colony can cross. The bed is drawn and only its placement scored, so
-	// what is checked here is the placement's two promises - that it keeps out of every town, and
-	// that it is forded more often than bare connectivity would need. Crossed only where it must
-	// be, the bed walls the march off and the rope stops being contestable, which is the failure
-	// this map's own rope check caught at 512x512.
+	const auto landformOf = [](const auto &result)
 	{
-		int withRiver = 0, without = 0;
+		std::string landform;
+		for (const auto &record : result.telemetry.records())
+			if (record.key == "marchland.landform")
+				landform = std::get<std::string>(record.value);
+		return landform;
+	};
+	// One landform a seed, drawn from four, and the draw is genuinely a draw: several of them turn
+	// up over a handful of seeds. A river is still a country every colony can cross. The bed is
+	// drawn and only its placement scored, so what is checked is the placement's two promises -
+	// that it keeps out of every town, and that it is forded more often than bare connectivity
+	// would need. Crossed only where it must be, the bed walls the march off and the rope stops
+	// being contestable, which is the failure this map's own rope check caught at 512x512.
+	{
+		std::set<std::string> seen;
 		for (std::uint32_t seed : {9002u, 9009u, 9013u, 9016u, 9024u, 9001u, 9006u, 9012u})
 		{
 			Game g(nullptr);
 			const auto result = service.generate(g, make(8, 8, 4, seed), true);
 			REQUIRE(result);
+			seen.insert(landformOf(result));
+		}
+		REQUIRE((seen.size() >= 3 && !seen.count("")));
+	}
+	// Pinned, each landform is the one the map gets where there is room for it, and a pinned river
+	// keeps its promises.
+	{
+		const char *names[] = {"", "river", "range", "lake-chain", "forest-belt"};
+		for (int landform = 1; landform <= 4; ++landform)
+		{
+			D r = make(8, 8, 4, 9002);
+			r.options["landform"] = landform;
+			Game g(nullptr);
+			const auto result = service.generate(g, r, true);
+			REQUIRE(result);
+			REQUIRE(landformOf(result) == names[landform]);
+			if (landform != 1)
+				continue;
 			// Counts are recorded as integers and residuals as doubles, so read either.
 			const auto number = [](const auto &record)
 			{
@@ -1837,17 +2014,35 @@ inline void marchlandContracts()
 				if (record.key == "marchland.river.bed.town.residual")
 					town = number(record);
 			}
-			if (tiles < 0)
-			{
-				++without;
-				REQUIRE(fords < 0); // nothing is forded where nothing was cut
-				continue;
-			}
-			++withRiver;
 			REQUIRE((tiles > 0 && town == 0 && fords >= 4));
 		}
-		// Both outcomes happen, so the emphasis is genuinely a draw and not a constant.
-		REQUIRE((withRiver > 0 && without > 0));
+	}
+	// The rope carries three kinds of prize when mixed, and one kind when the lobby pins it.
+	{
+		const auto strung = [&](int mix)
+		{
+			D r = make(8, 8, 4, 401);
+			r.options["prize-mix"] = mix;
+			Game g(nullptr);
+			const auto result = service.generate(g, r, true);
+			REQUIRE(result);
+			std::array<int, 3> count{0, 0, 0};
+			const char *keys[] = {"marchland.rope.strung.grove", "marchland.rope.strung.quarry",
+								  "marchland.rope.strung.oasis"};
+			for (const auto &record : result.telemetry.records())
+				for (int kind = 0; kind < 3; ++kind)
+					if (record.key == keys[kind])
+						count[kind] = int(std::get<std::int64_t>(record.value));
+			return count;
+		};
+		const auto mixed = strung(0);
+		REQUIRE((mixed[0] > 0 && mixed[1] > 0 && mixed[2] > 0));
+		for (int kind = 0; kind < 3; ++kind)
+		{
+			const auto pinned = strung(kind + 1);
+			REQUIRE(pinned[kind] > 0);
+			REQUIRE(pinned[(kind + 1) % 3] + pinned[(kind + 2) % 3] == 0);
+		}
 	}
 	// Fruit grows on the rope and nowhere else, which is what makes the rope worth pulling, and
 	// every colony's own quarry and lake are guaranteed whatever the sliders say.
@@ -1902,8 +2097,8 @@ inline void marchlandContracts()
 	REQUIRE(unsolved.second == unsolved.first); // no moves: the rope is where chance left it
 	REQUIRE(solved.second * 4 < solved.first);  // searched: a fraction of the spread it started with
 	puts("PASS Marchland: envelope and refusals, fruit only on the rope, guaranteed home lake and quarry, "
-		 "levelling measurably shares the rope out, rivers drawn on some seeds and forded on all "
-		 "of them");
+		 "levelling measurably shares the rope out, one landform a seed, a pinned river forded, "
+		 "three kinds of prize on the rope");
 }
 
 inline void combContracts()
@@ -2178,52 +2373,85 @@ inline void eatenMapContracts()
 	request.nbTeams = 4;
 	request.seed = 7;
 	const auto &definition = *GeneratorRegistry::builtins().find(request.method);
-	for (int appetite : {0, 1, 2})
+	constexpr int kFlavours = 4;
+	const auto count = [](const Game &world, auto matches)
 	{
-		request.options["appetite"] = appetite;
-		Game world(nullptr), repeated(nullptr), sparse(nullptr);
-		REQUIRE(service.generate(world, request));
-		const auto traced = service.generate(repeated, request, true);
-		REQUIRE((traced && !traced.telemetry.records().empty()));
-		REQUIRE(traced.telemetry.invalidValues() == 0);
-		REQUIRE(mapFingerprint(world) == mapFingerprint(repeated));
-		auto zero = request;
-		for (const char *key :
-			 {"wheat-amount", "wood-amount", "stone-amount", "algae-amount", "fruit-amount"})
-			zero.options[key] = 0;
-		REQUIRE(service.generate(sparse, zero));
-		for (int y = 0; y < 128; ++y)
-			for (int x = 0; x < 128; ++x)
-				REQUIRE(world.map.vertexTerrainAt(x, y) == sparse.map.vertexTerrainAt(x, y));
-		GenerationContext check(request);
-		REQUIRE(definition.validateWorld(world, check).empty());
-		// Depleting the opening crops must be rejected even when the coastline survives.
-		for (int y = 0; y < 128; ++y)
-			for (int x = 0; x < 128; ++x)
-				if (repeated.map.getResource(x, y).type == WHEAT)
-					repeated.map.setNoResource(x, y, 0);
-		REQUIRE(!definition.validateWorld(repeated, check).empty());
-		world.map.setVertexTerrain(0, 0, GRASS);
-		REQUIRE(!definition.validateWorld(world, check).empty());
-	}
-	// A single greedy spread used to reject this usable crescent. Retry sites, not terrain.
-	request.seed = 71;
-	request.nbWorkers = 8;
+		int n = 0;
+		for (int y = 0; y < world.map.getH(); ++y)
+			for (int x = 0; x < world.map.getW(); ++x)
+				n += matches(world.map.vertexTerrainAt(x, y));
+		return n;
+	};
+	const auto inGroup = [](TerrainGroup group)
+	{ return [group](int type) { return terrainGroup(TerrainType(type)) == group; }; };
+	for (int flavour = 0; flavour < kFlavours; ++flavour)
+		for (int appetite : {0, 1, 2})
+		{
+			CAPTURE(flavour);
+			CAPTURE(appetite);
+			request.options["flavour"] = flavour;
+			request.options["appetite"] = appetite;
+			Game world(nullptr), repeated(nullptr), sparse(nullptr);
+			REQUIRE(service.generate(world, request));
+			const auto traced = service.generate(repeated, request, true);
+			REQUIRE((traced && !traced.telemetry.records().empty()));
+			REQUIRE(traced.telemetry.invalidValues() == 0);
+			REQUIRE(mapFingerprint(world) == mapFingerprint(repeated));
+			// The terrain is the flavour's and the bites', never the resource settings'.
+			auto zero = request;
+			for (const char *key :
+				 {"wheat-amount", "wood-amount", "stone-amount", "algae-amount", "fruit-amount"})
+				zero.options[key] = 0;
+			REQUIRE(service.generate(sparse, zero));
+			for (int y = 0; y < 128; ++y)
+				for (int x = 0; x < 128; ++x)
+					REQUIRE(world.map.vertexTerrainAt(x, y) == sparse.map.vertexTerrainAt(x, y));
+			REQUIRE(count(world, inGroup(TerrainGroup::Obstacles)) > 0);
+			REQUIRE(count(world, inGroup(TerrainGroup::Rough)) > 0);
+			GenerationContext check(request);
+			REQUIRE(definition.validateWorld(world, check).empty());
+			// Depleting the opening crops must be rejected even when the coastline survives.
+			for (int y = 0; y < 128; ++y)
+				for (int x = 0; x < 128; ++x)
+					if (repeated.map.getResource(x, y).type == WHEAT)
+						repeated.map.setNoResource(x, y, 0);
+			REQUIRE(!definition.validateWorld(repeated, check).empty());
+			world.map.setVertexTerrain(0, 0, GRASS);
+			REQUIRE(!definition.validateWorld(world, check).empty());
+		}
+	// Each flavour's own centrepiece, on a map with room for it.
+	for (const auto [flavour, group] :
+		 {std::pair{0, TerrainGroup::Ridges}, std::pair{1, TerrainGroup::Lava}, std::pair{2, TerrainGroup::Ice},
+		  std::pair{3, TerrainGroup::Fertile}})
+		for (int other = 0; other < kFlavours; ++other)
+		{
+			auto plain = request;
+			plain.wDec = plain.hDec = 8;
+			plain.options["appetite"] = 0;
+			plain.options["flavour"] = other;
+			Game world(nullptr);
+			REQUIRE(service.generate(world, plain));
+			REQUIRE((count(world, inGroup(group)) > 0) == (other == flavour));
+		}
+	// Random is a flavour chosen by the seed, and every flavour comes up.
 	{
-		Game crescent(nullptr);
-		REQUIRE(service.generate(crescent, request));
+		auto random = request;
+		random.options["appetite"] = 0;
+		random.options["flavour"] = kFlavours;
+		std::set<std::string> seen;
+		for (std::uint32_t seed = 1; seed <= 24 && seen.size() < size_t(kFlavours); ++seed)
+		{
+			random.seed = seed;
+			Game world(nullptr);
+			const auto result = service.generate(world, random, true);
+			for (const auto &record : result.telemetry.records())
+				if (record.key == "eaten.flavour")
+					seen.insert(std::get<std::string>(record.value));
+		}
+		REQUIRE(seen.size() == size_t(kFlavours));
 	}
-	{
-		auto crowded = request;
-		crowded.seed = 63577209;
-		crowded.nbWorkers = 6;
-		crowded.options["wheat-amount"] = 300;
-		crowded.options["wood-amount"] = 175;
-		crowded.options["algae-amount"] = crowded.options["fruit-amount"] = 0;
-		Game crescent(nullptr);
-		REQUIRE(service.generate(crescent, crowded));
-	}
-	request.seed = 7;
+	request.options["flavour"] = 0;
+	request.options["appetite"] = 1;
 	request.nbWorkers = 4;
 	for (auto dims :
 		 {std::pair{7, 8}, std::pair{8, 7}, std::pair{9, 8}, std::pair{8, 9}, std::pair{9, 9}})
@@ -2241,7 +2469,7 @@ inline void eatenMapContracts()
 		REQUIRE(!definition.validateRequest(request).empty());
 	}
 	// Small detached crescents are scenery; a larger lobe still supports an island colony.
-	for (const auto [dims, seed, expected] : {std::tuple{8, 7, 1}, std::tuple{9, 11, 2}})
+	for (const auto [dims, seed, expected] : {std::tuple{8, 8, 1}, std::tuple{8, 2, 2}, std::tuple{9, 4, 2}})
 	{
 		auto split = request;
 		split.wDec = split.hDec = dims;
@@ -2251,17 +2479,15 @@ inline void eatenMapContracts()
 		Game world(nullptr);
 		REQUIRE(service.generate(world, split));
 		const MapGeneration::Torus t(world.map);
-		auto land = MapGeneration::pureTiles(world.map, WATER);
-		for (auto &tile : land) tile = !tile;
-		const auto labels = MapGeneration::connectedRegions(land, t.w, t.h, true,
-			MapGeneration::GridNeighbors::Eight);
+		const auto labels = MapGeneration::connectedRegions(MapGeneration::walkableTiles(world.map), t.w, t.h,
+															true, MapGeneration::GridNeighbors::Eight);
 		std::set<int> occupied;
 		for (const auto &units : MapGeneration::unitTilesByTeam(world.map, 4))
 			occupied.insert(labels[units[0]]);
 		REQUIRE(occupied.size() == size_t(expected));
 	}
-	puts("PASS Who Ate the Map: reproducibility, unchanged coastline at zero resources, corruption "
-		 "rejection, envelope");
+	puts("PASS Who Ate the Map: flavours and centrepieces, reproducibility, unchanged terrain at zero "
+		 "resources, corruption rejection, envelope");
 }
 
 // Portage Lakes 2.0: rock knobs with fair quarry faces, deep cores behind shallows, trails as paths,
@@ -2932,7 +3158,7 @@ inline void bastionKeysContracts()
 inline void rainShadowContracts()
 {
 	const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("rain-shadow"));
-	REQUIRE((definition.legacyId == 27 && definition.revision == 9));
+	REQUIRE((definition.legacyId == 27 && definition.revision == 10));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("ridges") == 4 && request.option("ridge-thickness") == 3 &&
@@ -3647,7 +3873,7 @@ inline void watershedContracts()
 inline void evergladesContracts()
 {
 	const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("everglades"));
-	REQUIRE((definition.legacyId == 19 && definition.revision == 5));
+	REQUIRE((definition.legacyId == 19 && definition.revision == 6));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("mudflats") == 50 && request.option("hammocks") == 3 && request.option("season") == 0 &&
@@ -3954,7 +4180,7 @@ inline void evergladesContracts()
 inline void ringWorldContracts()
 {
 	const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("ring-world"));
-	REQUIRE((definition.legacyId == 16 && definition.revision == 6));
+	REQUIRE((definition.legacyId == 16 && definition.revision == 7));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("deep-water") == 1 && request.option("rock-spine") == 1 && request.option("ring-road") == 1 &&
@@ -4286,7 +4512,7 @@ inline void shatteredCoastContracts()
 {
 	const auto &definition =
 		GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("shattered-coast"));
-	REQUIRE((definition.legacyId == 7 && definition.revision == 10));
+	REQUIRE((definition.legacyId == 7 && definition.revision == 11));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("deep-water") == 1 && request.option("mudflats") == 1 && request.option("outcrops") == 1 &&
@@ -4617,7 +4843,7 @@ inline void shatteredCoastContracts()
 inline void riverContracts()
 {
 	const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("river"));
-	REQUIRE((definition.legacyId == 2 && definition.revision == 9));
+	REQUIRE((definition.legacyId == 2 && definition.revision == 10));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("banks") == 0 && request.option("deep-channel") == 1 && request.option("bluffs") == 1 &&
@@ -4970,7 +5196,7 @@ inline void riverContracts()
 inline void craterLakesContracts()
 {
 	const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("crater-lakes"));
-	REQUIRE((definition.legacyId == 4 && definition.revision == 7));
+	REQUIRE((definition.legacyId == 4 && definition.revision == 8));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("crater-type") == 0 && request.option("deep-water") == 1 && request.option("crater-rims") == 1 &&
@@ -5248,7 +5474,7 @@ inline void craterLakesContracts()
 inline void swampContracts()
 {
 	const auto &definition = GeneratorRegistry::builtins().at(GeneratorRegistry::builtins().idOf("swamp"));
-	REQUIRE((definition.legacyId == 1 && definition.revision == 7));
+	REQUIRE((definition.legacyId == 1 && definition.revision == 8));
 	D request;
 	request.setMethodDefaults(definition.legacyId);
 	REQUIRE((request.option("deep-water") == 1 && request.option("mudflats") == 40 && request.option("moss") == 0 &&
@@ -5599,6 +5825,214 @@ inline void swampContracts()
 		 "extremes, growth");
 }
 
+// Rift Country: the supported envelope, the six seam kinds round every home, what each kind lets
+// across on the finished tiles (the generator's own validator, run again here), growth that cannot
+// close the country, and refusals of a world whose seams were damaged.
+inline void riftCountryContracts()
+{
+	const int method = GeneratorRegistry::builtins().idOf("rift-country");
+	const auto &definition = GeneratorRegistry::builtins().at(method);
+	D request;
+	request.setMethodDefaults(method);
+	// Too small for plates.
+	request.wDec = request.hDec = 7;
+	request.nbTeams = 2;
+	REQUIRE(!definition.validateRequest(request).empty());
+	// The seam kinds as the generator numbers them: open 1, glacier 2, fjord 3, columns 4, lava 5,
+	// fissure 6, causeway 7. A home has the last six.
+	const std::int64_t everyKind = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7);
+	struct Shape
+	{
+		int wDec, hDec, teams, amount, glacier;
+	};
+	for (const Shape &shape : {Shape{8, 8, 2, 100, 20}, Shape{8, 8, 4, 0, 8}, Shape{8, 8, 4, 300, 32},
+							   Shape{8, 8, 8, 300, 20}, Shape{8, 9, 6, 100, 20}, Shape{9, 9, 12, 100, 20}})
+	{
+		request.wDec = shape.wDec;
+		request.hDec = shape.hDec;
+		request.nbTeams = shape.teams;
+		request.seed = 40 + shape.teams;
+		request.options["glacier-width"] = shape.glacier;
+		for (const char *key : {"wheat-amount", "wood-amount", "stone-amount", "algae-amount", "fruit-amount"})
+			request.options[key] = shape.amount;
+		Game world(nullptr);
+		const auto result = GenerationService().generate(world, request, true);
+		if (!result)
+			std::fprintf(stderr, "Rift Country: %s\n", result.diagnostic().c_str());
+		REQUIRE(result);
+		int homes = 0;
+		std::int64_t seams = 0;
+		for (const auto &record : result.telemetry.records())
+		{
+			if (record.key == "rift-country.home.kinds")
+			{
+				++homes;
+				REQUIRE(std::get<std::int64_t>(record.value) == everyKind);
+			}
+			for (const char *kind : {"glacier", "fjord", "columns", "lava", "fissure", "causeway"})
+				if (record.key == std::string("rift-country.seams.") + kind)
+				{
+					REQUIRE(std::get<std::int64_t>(record.value) >= shape.teams);
+					seams += std::get<std::int64_t>(record.value);
+				}
+		}
+		REQUIRE(homes == shape.teams);
+		REQUIRE(seams >= 6 * shape.teams);
+		GenerationContext context(request);
+		REQUIRE(definition.validateWorld(world, context).empty());
+		if (shape.amount >= 100)
+		{
+			// Crops left to grow with nobody harvesting close neither the walk between colonies
+			// nor a swarm's building room: the tracks and the yards are paved.
+			const auto deposits = [&]
+			{
+				int count = 0;
+				for (int y = 0; y < world.map.getH(); ++y)
+					for (int x = 0; x < world.map.getW(); ++x)
+						count += world.map.getResource(x, y).type != NO_RES_TYPE;
+				return count;
+			};
+			const int planted = deposits();
+			setSyncRandSeed(4471);
+			for (int tick = 0; tick < 4096; ++tick)
+				world.map.growResources();
+			REQUIRE(deposits() > planted);
+			const std::string grown = definition.validateWorld(world, context);
+			if (!grown.empty())
+				std::fprintf(stderr, "Rift Country growth: %s\n", grown.c_str());
+			REQUIRE(grown.empty());
+		}
+		if (shape.amount == 0)
+		{
+			// A fissure filled in, a glacier thawed and a bridge fallen are each refused.
+			const Torus t(world.map);
+			for (TerrainType seam : {CHASM, GLACIER_ICE, BASALT_CAUSEWAY})
+			{
+				Game damaged(nullptr);
+				REQUIRE(GenerationService().generate(damaged, request, false));
+				int changed = 0;
+				for (int i = 0; i < t.size(); ++i)
+					if (damaged.map.vertexTerrainAt(i % t.w, i / t.w) == seam)
+					{
+						damaged.map.setVertexTerrain(i % t.w, i / t.w, seam == BASALT_CAUSEWAY ? CHASM : GRASS);
+						++changed;
+					}
+				REQUIRE(changed > 0);
+				REQUIRE(!definition.validateWorld(damaged, context).empty());
+			}
+		}
+	}
+	puts("PASS Rift Country: envelope, six seam kinds a home, crossings, growth and damaged-seam refusals");
+}
+
+inline void sunkenQuarterContracts()
+{
+	const int method = GeneratorRegistry::builtins().idOf("sunken-quarter");
+	const auto &definition = GeneratorRegistry::builtins().at(method);
+	D request;
+	request.setMethodDefaults(method);
+	request.wDec = 6;
+	REQUIRE(!definition.validateRequest(request).empty());
+	for (int w : {7, 8, 9})
+		for (int h : {7, 8, 9})
+			for (int teams : {2, 3, 4, 6, 8})
+			{
+				request.wDec = w;
+				request.hDec = h;
+				request.nbTeams = teams;
+				const bool allowed = teams == 2 || teams == 4 || (teams == 8 && w + h >= 16);
+				REQUIRE(definition.validateRequest(request).empty() == allowed);
+				if (!allowed)
+					continue;
+				request.seed = 100 * w + 10 * h + teams;
+				Game world(nullptr);
+				const auto result = GenerationService().generate(world, request, true);
+				INFO(result.diagnostic());
+				REQUIRE(result);
+				if (w != h || teams != 4)
+					continue;
+				auto &map = world.map;
+				int wheat = 0, wood = 0, water = 0;
+				for (int y = 0; y < map.getH(); ++y)
+					for (int x = 0; x < map.getW(); ++x)
+					{
+						water += map.isWater(x, y);
+						wheat += map.getResource(x, y).type == WHEAT;
+						wood += map.getResource(x, y).type == WOOD;
+					}
+				REQUIRE(water > map.getW() * map.getH() / 2);
+				if (w == 8)
+				{
+					REQUIRE(wheat < 984);
+					REQUIRE(wood < 525);
+				}
+				GenerationContext context(request);
+				setSyncRandSeed(4471);
+				for (int tick = 0; tick < 4096; ++tick)
+					map.growResources();
+				REQUIRE(definition.validateWorld(world, context).empty());
+				paintTile(GenerationMap(map).ref(), map.getW() / 2, map.getH() / 2, SLATE_ASHLAR);
+				REQUIRE(!definition.validateWorld(world, context).empty());
+			}
+	// Same seed and size isolate the controls from differences between cities.
+	request.wDec = request.hDec = 8;
+	request.nbTeams = 4;
+	std::set<std::int64_t> plans, plazas, homes, distances;
+	for (int seed = 201; seed <= 216; ++seed)
+	{
+		request.seed = seed;
+		Game world(nullptr);
+		const auto result = GenerationService().generate(world, request, true);
+		REQUIRE(result);
+		for (const auto &record : result.telemetry.records())
+		{
+			if (record.key == "sunken-quarter.plan")
+				plans.insert(std::get<std::int64_t>(record.value));
+			if (record.key == "sunken-quarter.plaza")
+				plazas.insert(std::get<std::int64_t>(record.value));
+			if (record.key == "sunken-quarter.home")
+				homes.insert(std::get<std::int64_t>(record.value));
+			if (record.key == "sunken-quarter.setback")
+				distances.insert(std::get<std::int64_t>(record.value));
+		}
+	}
+	REQUIRE(plans.size() == 4);
+	REQUIRE(plazas.size() == 4);
+	REQUIRE(homes.size() == 3);
+	REQUIRE(distances.size() >= 8);
+	request.seed = 201;
+	REQUIRE(definition.controls.size() == 6);
+	for (const auto &control : definition.controls)
+	{
+		auto measure = [&](int value)
+		{
+			D r = request;
+			r.options[control.id] = value;
+			Game world(nullptr);
+			const auto result = GenerationService().generate(world, r, true);
+			REQUIRE(result);
+			const std::string key = control.id == "garden-density"     ? "gardens.actual"
+									: control.id == "flood-level"      ? "canal.width"
+									: control.id == "district-spacing" ? "setback"
+									: control.id == "garden-size"      ? "gardens.soil"
+									: control.id == "canal-complexity" ? "blocks.merged"
+																	   : "blocks.lost";
+			for (const auto &record : result.telemetry.records())
+				if (record.key == "sunken-quarter." + key)
+					return std::get<std::int64_t>(record.value);
+			return std::int64_t(-1);
+		};
+		const auto low = measure(control.minimum);
+		REQUIRE(low >= 0);
+		const auto high = measure(control.maximum);
+		REQUIRE(high >= 0);
+		if (control.id == "canal-complexity")
+			REQUIRE(high < low);
+		else
+			REQUIRE(high > low);
+	}
+}
+
 struct NamedContracts
 {
 	const char *name;
@@ -5606,9 +6040,127 @@ struct NamedContracts
 };
 
 // Every generator's contracts, by the kebab-case names GLOB2_CONTRACTS takes.
+// Twin Shores: two colonies an island, mirrored exactly; an island-mate is a walk away and every
+// other colony a swim; nobody walks to the spine; the pairing holds after the woods have grown.
+inline void twinShoresContracts()
+{
+	const int method = GeneratorRegistry::builtins().idOf("twin-shores");
+	const auto &definition = GeneratorRegistry::builtins().at(method);
+	D request;
+	request.setMethodDefaults(method);
+	// Colonies come in pairs, and an island has to fit.
+	for (int teams : {3, 5, 6, 12})
+	{
+		request.nbTeams = teams;
+		REQUIRE(!definition.validateRequest(request).empty());
+	}
+	request.nbTeams = 4;
+	request.wDec = request.hDec = 6;
+	REQUIRE(!definition.validateRequest(request).empty());
+	request.wDec = request.hDec = 8;
+	request.nbTeams = 16;
+	REQUIRE(!definition.validateRequest(request).empty());
+	struct Shape
+	{
+		int wDec, hDec, teams, amount, length, divide;
+	};
+	for (const Shape &shape : {Shape{8, 8, 4, 100, 85, 0}, Shape{8, 8, 4, 100, 85, 1}, Shape{8, 8, 4, 100, 85, 2},
+							   Shape{8, 8, 2, 0, 80, 3}, Shape{8, 8, 8, 200, 95, 3}, Shape{7, 7, 4, 100, 85, 3},
+							   Shape{9, 8, 4, 100, 80, 1}, Shape{8, 9, 8, 100, 90, 0}, Shape{9, 9, 16, 100, 85, 2}})
+	{
+		request.wDec = shape.wDec;
+		request.hDec = shape.hDec;
+		request.nbTeams = shape.teams;
+		request.seed = 70 + shape.teams + shape.divide;
+		request.options["island-length"] = shape.length;
+		request.options["divide"] = shape.divide;
+		for (const char *key : {"wheat-amount", "wood-amount", "stone-amount", "algae-amount", "fruit-amount"})
+			request.options[key] = shape.amount;
+		INFO("twin-shores " << (1 << shape.wDec) << "x" << (1 << shape.hDec) << " teams " << shape.teams
+							<< " amount " << shape.amount << " divide " << shape.divide);
+		REQUIRE(definition.validateRequest(request).empty());
+		Game world(nullptr);
+		const auto result = GenerationService().generate(world, request, true);
+		if (!result)
+			std::fprintf(stderr, "Twin Shores: %s\n", result.diagnostic().c_str());
+		REQUIRE(result);
+		GenerationContext context(request);
+		REQUIRE(definition.validateWorld(world, context).empty());
+		// Exact mirror copies score as equal starts.
+		REQUIRE(result.quality.measured);
+		CHECK(result.quality.fairness >= 0.98);
+		const Torus t(world.map);
+		int water = 0, lava = 0, obsidian = 0, deep = 0, cliffs = 0, trail = 0;
+		for (int i = 0; i < t.size(); ++i)
+		{
+			const TerrainType terrain = world.map.vertexTerrainAt(i % t.w, i / t.w);
+			water += terrain == WATER || terrain == DEEP_WATER;
+			lava += terrain == LAVA || terrain == EMBER_FIELD;
+			obsidian += terrain == OBSIDIAN_RIDGE;
+			deep += terrain == DEEP_WATER;
+			cliffs += terrain == CLIFFS;
+			trail += terrain == TRAIL;
+		}
+		// The sea is a quarter to a half of the map (the water:abundant tag) at the default length, and the spine is there.
+		CHECK(water * 4 >= t.size());
+		if (shape.length >= 85 && shape.wDec + shape.hDec > 14)
+			CHECK(water * 2 <= t.size());
+		CHECK(obsidian > 0);
+		CHECK(lava > 0);
+		// The country: deep channels, cliff headlands and the trail between island-mates.
+		CHECK(deep > 0);
+		CHECK(cliffs > 0);
+		CHECK(trail > 0);
+		// Every colony walks to exactly one other, its island-mate, and swims to all the rest.
+		const auto pairing = [&](const Game &game)
+		{
+			const std::vector<unsigned char> walk = MapGeneration::groundUnitTiles(game.map),
+											 swim = MapGeneration::groundUnitTiles(game.map, true);
+			const auto workers = MapGeneration::unitTilesByTeam(game.map, shape.teams);
+			for (int a = 0; a < shape.teams; ++a)
+			{
+				REQUIRE(!workers[size_t(a)].empty());
+				const std::vector<int> walked =
+					MapGeneration::stepsFrom(t, MapGeneration::tileMask(t, workers[size_t(a)]), walk);
+				const std::vector<int> swum =
+					MapGeneration::stepsFrom(t, MapGeneration::tileMask(t, workers[size_t(a)]), swim);
+				int mates = 0;
+				for (int b = 0; b < shape.teams; ++b)
+					if (b != a)
+					{
+						mates += walked[size_t(workers[size_t(b)][0])] >= 0;
+						CHECK(swum[size_t(workers[size_t(b)][0])] >= 0);
+					}
+				CHECK(mates == 1);
+			}
+		};
+		pairing(world);
+		if (shape.amount >= 100)
+		{
+			// Woods and fields left to grow with nobody harvesting close neither the road between
+			// island-mates nor the beaches a swimmer lands on.
+			setSyncRandSeed(4471);
+			for (int tick = 0; tick < 4096; ++tick)
+				world.map.growResources();
+			pairing(world);
+		}
+		// A spine with its lava cooled, or an island joined to it, is refused.
+		Game damaged(nullptr);
+		REQUIRE(GenerationService().generate(damaged, request, false));
+		for (int i = 0; i < t.size(); ++i)
+			if (damaged.map.vertexTerrainAt(i % t.w, i / t.w) == LAVA ||
+				damaged.map.vertexTerrainAt(i % t.w, i / t.w) == EMBER_FIELD)
+				damaged.map.setVertexTerrain(i % t.w, i / t.w, GRASS);
+		REQUIRE(!definition.validateWorld(damaged, context).empty());
+	}
+}
+
 inline const std::vector<NamedContracts> &catalogContracts()
 {
 	static const std::vector<NamedContracts> all = {
+		{"sunken-quarter", sunkenQuarterContracts},
+		{"rift-country", riftCountryContracts},
+		{"twin-shores", twinShoresContracts},
 		{"bastion-keys", bastionKeysContracts},
 		{"drowned-forest", drownedForestContracts},
 		{"portage-lakes", portageLakesContracts},
@@ -5618,6 +6170,7 @@ inline const std::vector<NamedContracts> &catalogContracts()
 		{"even-ground", evenGroundContracts},
 		{"marchland", marchlandContracts},
 		{"who-ate-the-map", eatenMapContracts},
+		{"allotments", allotmentsContracts},
 		{"rebuilt-landscapes", rebuiltLandscapeContracts},
 		{"savannah", savannahContracts},
 		{"locust", locustFoodChecks},

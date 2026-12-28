@@ -167,8 +167,8 @@ constexpr int kCoverPercent = 85;
 // island: patches a few tiles across, and halves of an island rather than a chequerboard.
 constexpr int kPatchPeriod = 6, kSplitPeriod = 9;
 // Algae: one clump per this many water tiles at an amount of 100. The sea is most of the map and every
-// tile of it is beside a beach, so it grows everywhere; 60 keeps the straits readable.
-constexpr int kAlgaeTilesPerClump = 60;
+// tile of it is beside a beach, so it grows everywhere; so few clumps are plenty.
+constexpr int kAlgaeTilesPerClump = 1550;
 
 enum IslandKind
 {
@@ -1094,7 +1094,7 @@ GeneratorDefinition plantationsDefinition()
 		"plantations",
 		48,
 		"Plantations",
-		5,
+		6, // 6: about 25 algae tiles a colony
 		false,
 		// A plot of 10 seats a swarm beside a pool with room for its level-1 upgrade and four rows
 		// left (10 is the least that seats both, 8 until 2026-09-16); 4 tiles of crops round it keep an island small enough to swim round and fertile to
@@ -1126,7 +1126,10 @@ GeneratorDefinition plantationsDefinition()
 		true,
 		designFailure<design>,
 		validateWorld,
-		{"terrain:natural", "feature:islands", "feature:ocean", "style:sprawling",
+		{"terrain:natural", "style:tight-building", "style:sprawling", "water:dominant",
+		 "land:separate-islands", "access:swimming", "homes:defined", "center:none",
+		 "fruit:scattered", "vegetation:lush", "economy:balanced", "layout:organic",
+		 "feature:ocean", "feature:islands", "feature:orchard", "feature:farmland",
 		 "fairness:stamped-lattice"}};
 	definition.workersPerStartingSwarm = true;
 	return definition;

@@ -191,8 +191,7 @@ constexpr int kQuarryRadius = 2;
 // home, and the tower-building AIs mined 30-55% less without it (paired games, 2026-11-07).
 constexpr int kQuarryFace = 12;
 // The town district round each swarm: paved ground (buildable, crops never grow onto it, and
-// unlike barren ground it does not hold back the fields beside it; one profile with the streets,
-// so no street leaves an unbuildable seam through the town) from
+// unlike barren ground it does not hold back the fields beside it; one profile with the streets) from
 // this far inside the gate to this far beyond the swarm, out to the side streets plus this margin.
 constexpr double kTownFromGate = 2.0, kTownBeyondSwarm = 4.0, kTownSideMargin = 2.0;
 constexpr double kQuarryFaceIn = 6.0, kQuarryFaceAcross = 0.45;
@@ -593,9 +592,8 @@ static Features rollFeatures(const GenerationRequest &request, GenerationContext
 		const double s0 = (context.bounded("city-sand", 2001) / 1000.0 - 1) * 0.75 * g.arcHalf(r0);
 		RadialShape shape(3.0 + context.bounded("city-sand", 1000) / 1000.0 * 4.0, 0.5, context,
 						  "city-sand");
-		// Scrub stays off the town (planTown's district, with the streets' gap to spare): a patch
-		// there leaves a seam of mixed ground round the swarm that nothing can be built on, and the
-		// swarm is pushed off its anchor, further from the gate than its rivals'.
+		// Scrub stays off the town (planTown's district, with the streets' gap to spare): the
+		// district is paved ground, and scrub would break it up round the swarm.
 		const double reach = shape.maximumRadius();
 		if (r0 - reach - kRoadSandGap - 2 < townFar && std::abs(s0) - reach - kRoadSandGap - 2 < townSide)
 			continue;
@@ -1819,7 +1817,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 	furnishHomes(map, L, context, o);
 	stockCommons(map, L, context, o);
 	stockIslets(map, L, isletPlots);
-	seedAlgae(map, context, t, "city-algae", o.algae, AlgaeBand::shallows(2, 4));
+	seedAlgae(map, context, t, "city-algae", o.algae, AlgaeBand::shallows(2, 4, 420));
 	// The kits already put wheat and wood a short walk from every swarm; this is only the backstop.
 	secureStartingCrops(game, context, t, 24, 32, 0, &line);
 	clearRoads(map, L, line);
@@ -1967,7 +1965,7 @@ GeneratorDefinition cityStatesDefinition()
 		"city-states",
 		17,
 		"City states",
-		17, // 17: homes are grass again outside their paved towns, so their wings farm
+		18, // 18: about 25 algae tiles a colony
 		false,
 		// The commons' radius as a share of half the shorter side, the strait's width as a share of
 		// the shorter side, the causeway's road in tiles; valleys per 128x128 of commons; rings of
@@ -2016,6 +2014,9 @@ GeneratorDefinition cityStatesDefinition()
 		// The homes are walled by sea cliffs (stone-walls is the catalog's tag for walled
 		// homes, whatever the walls are made of); the islets are forward posts, not a mapped
 		// feature of their own.
-		{"terrain:urban", "feature:stone-walls", "style:tight-building", "style:contested-center",
-		 "fairness:repeated-wedge"}};
+		{"terrain:urban", "style:expansion", "style:fortified", "water:abundant", "land:connected",
+		 "access:chokepoints", "homes:walled", "center:prize", "fruit:central",
+		 "vegetation:moderate", "economy:balanced", "layout:radial", "feature:lakes",
+		 "feature:ocean", "feature:islands", "feature:cliffs", "feature:orchard",
+		 "feature:stone-walls", "feature:roads", "feature:causeways", "fairness:repeated-wedge"}};
 }

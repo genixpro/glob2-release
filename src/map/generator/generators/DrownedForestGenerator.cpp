@@ -1279,7 +1279,7 @@ bool buildWorld(GenerationWorld &game, GenerationContext &c, const Layout &sourc
 			plantContainedPlot(map, t, edge, fertility, CHERRY + j % 3,
 							   int(scaledCount(4, o.fruit)), false);
 	}
-	seedAlgae(map, c, t, "drowned-algae", o.algae, AlgaeBand::anyWater(40));
+	seedAlgae(map, c, t, "drowned-algae", o.algae, AlgaeBand::anyWater(640));
 	for (int k = 0; k < c.request.nbTeams; ++k)
 		game.addTeam();
 	for (int k = 0; k < c.request.nbTeams; ++k)
@@ -1824,7 +1824,7 @@ GeneratorDefinition drownedForestDefinition()
 	return {"drowned-forest",
 			67,
 			"Drowned Forest",
-			3,
+			4, // 4: about 25 algae tiles a colony
 			false,
 			{GeneratorControl{"sandbar-connections", "Sandbar connections", 0, 100, 10, 30,
 							  ControlGroup::Layout}
@@ -1844,6 +1844,9 @@ GeneratorDefinition drownedForestDefinition()
 			true,
 			requestFailure,
 			validateWorld,
-			{"terrain:natural", "feature:islands", "feature:forest", "feature:lakes",
-			 "style:expansion"}};
+			{"terrain:natural", "style:tight-building", "style:sprawling", "style:expansion",
+			 "water:abundant", "land:connected", "access:chokepoints", "homes:defined",
+			 "center:none", "fruit:contested", "vegetation:lush", "economy:rich-wood",
+			 "layout:organic", "feature:lakes", "feature:islands", "feature:forest",
+			 "feature:causeways"}};
 }

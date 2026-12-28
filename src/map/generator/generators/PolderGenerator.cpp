@@ -266,7 +266,7 @@ Layout design(const GenerationRequest &request, GenerationContext &context)
 
 // Expanded ground (ground=1): the dykes and village rings given the terrain they stand for, after the
 // beaches are laid so the ditches' banks stay sand.
-//  - Dykes are dirt track (double walking speed, buildable, nothing grows on it) and boardwalk where
+//  - Dykes are dirt track (one and a half times walking speed, buildable, nothing grows on it) and boardwalk where
 //    they cross a ditch: the polder's roads are real roads, and a lane through the crops stays open
 //    without sand.
 //  - The ring round every village is gravel, which inhibits growth as sand does but is no coastline.
@@ -356,7 +356,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 				seed >= 0)
 				placeResourceClump(map, context, MapGeneratorPoint(t.remainderX(seed), seed / t.w),
 								   CHERRY + int(context.bounded("polder-fruit", 3)), 1);
-	seedAlgae(map, context, t, "polder-algae", o.algae, AlgaeBand::anyWater(60));
+	seedAlgae(map, context, t, "polder-algae", o.algae, AlgaeBand::anyWater(420));
 	clearFarmPlots(map, t, {L.farm});
 	secureStartingCrops(game, context, t);
 	reopenCrampedStarts(game, context, {o.wheat, o.wood, o.stone, o.algae, o.fruit});
@@ -394,7 +394,7 @@ GeneratorDefinition polderDefinition()
 		"polder",
 		30,
 		"Polder",
-		8, // 7: expanded ground (dirt-track dykes, gravel village rings) is the default
+		9, // 9: about 25 algae tiles a colony
 		false,
 		// A dyke every 24 tiles is a lane every one and a half rows' walk; villages of radius 14
 		// hold a swarm, its kit and a few more buildings and no more (11 before the first play, and
@@ -428,6 +428,8 @@ GeneratorDefinition polderDefinition()
 		designFailure<design>,
 		validateWorld,
 		// Engineered grid of dead-straight canals and diked fields, not a natural landscape.
-		{"terrain:urban", "feature:river", "feature:canals", "style:sprawling",
-		 "fairness:stamped-lattice"}};
+		{"terrain:urban", "style:tight-building", "style:sprawling", "water:abundant",
+		 "land:connected", "access:chokepoints", "homes:defined", "center:none", "fruit:contested",
+		 "vegetation:lush", "economy:rich-wheat", "layout:banded", "feature:canals",
+		 "feature:farmland", "feature:bridges", "feature:causeways", "fairness:stamped-lattice"}};
 }

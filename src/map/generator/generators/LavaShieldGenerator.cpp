@@ -1049,7 +1049,7 @@ bool populate(GenerationWorld &game, GenerationContext &context, const Layout &L
 			}
 		}
 	seedAlgae(map, context, t, "lava-algae", o.algae,
-			  AlgaeBand::shallows(1, 12, 100).thriving(0.5));
+			  AlgaeBand::shallows(1, 12, 370).thriving(0.5));
 	stockIslands(map, context, L.islets, "lava-islets");
 	secureStartingCrops(game, context, t, kWheatRange, kWoodRange, 0, &rock);
 	// Crops may hide the approaches to the reserved circuit. Only clearable crops may
@@ -1198,7 +1198,7 @@ GeneratorDefinition lavaShieldDefinition()
 			// Revision 9: live roots preserve all corners of reserved circuit cells.
 			// Revision 10: fertile ground contributes 48 Q8 to crop growth.
 			// Revision 11: algae now regrows near any coast, so its best-growing water moved.
-			12, // 12: one look per role (ash all dirt, the rim all loam)
+			13, // 13: about 25 algae tiles a colony
 			false,
 			{GeneratorControl{"tongue-count", "Lava tongues", 3, 9, 1, 5, ControlGroup::Layout}
 				 .withSearchRange(4, 7),
@@ -1226,6 +1226,9 @@ GeneratorDefinition lavaShieldDefinition()
 			true,
 			requestFailure,
 			validateWorld,
-			{"terrain:natural", "feature:volcanic", "feature:mountains", "style:contested-center",
-			 "fairness:repeated-wedge"}};
+			{"terrain:natural", "style:expansion", "water:abundant", "land:connected",
+			 "access:open", "access:chokepoints", "homes:open", "center:prize", "fruit:central",
+			 "vegetation:sparse", "economy:rich-stone", "layout:radial", "feature:ocean",
+			 "feature:fords", "feature:islands", "feature:mountains", "feature:craters",
+			 "feature:volcanic", "feature:roads", "fairness:repeated-wedge"}};
 }

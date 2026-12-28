@@ -209,8 +209,8 @@ checksum adapter remains available for diagnostic fixtures.
   by four, rounding toward zero. A 100%/200% speed boundary therefore has 125%,
   150% and 175% cells when one, two or three corners have the higher speed. Damage and healing are signed
   rates and can offset each other; fractions below one Q8 unit round to zero.
-  Mixed profiles are never buildable; flight and growth permissions require all
-  corners, while projectile blocking and shoreline flags require any corner.
+  Building, flight and growth permissions require all four corners, so a boundary
+  between two buildable terrains is itself buildable, while projectile blocking and shoreline flags require any corner.
   Resource masks are intersected and mixed profiles have no automatic farming
   material. Shore transitions blend ecology instead of using a fixed shore
   profile, so partial inhibition and shoreline support affect nearby crop growth.
@@ -225,7 +225,7 @@ checksum adapter remains available for diagnostic fixtures.
   category. Write vertices with `setVertexTerrain`, `paintVertices`,
   `paintVertexSquare`, `assignVertexTerrain` or `fillTerrain`, and batch edits with
   `editTerrain()` so snapshots, topology and ecology caches stay consistent.
-- Grass directly against water is legal: mixed cells are unbuildable and walk
+- Grass directly against water is legal: such cells are unbuildable and walk
   with at least two grass corners, otherwise they swim. Beaches are a painting and generation convention. `paintVertices`
   (by default) and `paintVertexSquare` turn an opposite vertex next to painted
   grass or water into sand. `Map::layBeaches()` handles a whole map independently
@@ -385,6 +385,27 @@ checksum adapter remains available for diagnostic fixtures.
   neighbors. A unit waits if traffic blocks every descending step. Flyers use their
   separate air damage rate. These rules are preferences for travel, not
   guarantees against lethal crossings or overrides of explicit local combat moves.
+- On maps with air routing constraints, exploring flyers commit to goals, because
+  memoryless exploration steps undo routed and detour steps. Goals live in the saved
+  target fields, and exploring flyers count a hazard's surcharge four times
+  (`waryRouteCost`), so they take long detours before they burn.
+  - Explorers at a flag (`src/unit/UnitFlagPatrol.cpp`) take the first of these that
+    applies:
+    1. Look at ground in the flag's range that has faded from the nearest safe tile.
+    2. If no tile of the stretch they are on overlooks it, go round the hazard, by up to
+       160 tiles and outside the range if need be. Failing that, cross to the viewpoint
+       that shows the most for the price, provided the trip there and back leaves them
+       above their medical threshold.
+    3. Leave the hazard, or a perch for clearly larger safe ground.
+    4. Tour the safe ground, longest unseen first. When all of it is fresh, circle the
+       flag and turn back at a hazard.
+  - The patrol widens by up to 16 tiles if the flag's range holds too little connected
+    safe ground. Ranges above 32 are patrolled at 32.
+  - A free explorer (`src/unit/UnitExploration.cpp`) whose step would enter damaging or
+    impassable terrain heads for the nearest unseen safe tile. It crosses, within the same
+    health limit, only when no ground reachable without damage is worth another look.
+  - Travel to a flag has no health limit: a flag behind a hazard too wide to survive still
+    draws explorers to their death.
 - Flyers use movement class 8 in the same material, building, guard, clearing and
   forbidden gradients as ground units. Legacy ground IDs 0–7 remain readable;
   live ground lookups use access IDs 0, 3 and 7;

@@ -936,7 +936,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 	context.stage = "glades resources";
 	furnishHomes(map, L, context);
 	stockSwamp(map, L, context, o);
-	seedAlgae(map, context, t, "glades-algae", o.algae, AlgaeBand::anyWater());
+	seedAlgae(map, context, t, "glades-algae", o.algae, AlgaeBand::anyWater(510));
 	secureStartingCrops(game, context, t);
 	context.stage = "glades routes";
 	context.telemetry.measure("everglades.routes.boardwalk-vertices", openRoutes(game, L, context));
@@ -1052,7 +1052,7 @@ GeneratorDefinition evergladesDefinition()
 		"everglades",
 		19,
 		"Everglades",
-		5, // 5: one look per role
+		6, // 6: about 25 algae tiles a colony
 		false,
 		// Pool spacing and pool size in tiles; sloughs is the share of pools grown and stretched
 		// into sloughs; the clearings' radius in tiles; the levee is the share of each clearing's
@@ -1093,7 +1093,9 @@ GeneratorDefinition evergladesDefinition()
 		// "style:wide-open" (from the code's own "sprawling" framing) was wrong at a glance:
 		// FEEDBACK 2026-09-17 asked for tags read off the rendered map, and this one is nearly
 		// wall-to-wall pools and sloughs, not open ground - dense and growth-pressured, not
-		// wide-open. Left with no style tag rather than a second guess; see the skill's own
+		// wide-open: building room between the pools is the constraint. See the skill's own
 		// "A growth-pressure map can intentionally creep into bases" characterization.
-		{"terrain:natural", "feature:swamp", "feature:lakes"}};
+		{"terrain:natural", "style:tight-building", "water:abundant", "land:connected",
+		 "access:chokepoints", "homes:defined", "center:none", "fruit:scattered", "vegetation:lush",
+		 "economy:rich-wood", "layout:organic", "feature:lakes", "feature:swamp", "feature:forest"}};
 }

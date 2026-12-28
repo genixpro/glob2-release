@@ -124,7 +124,7 @@ constexpr int kWoodShare = 21;
 // grass (one look all over since revision 7, homes and courts included; revision 5 mottled it with
 // plain grass and left the courts plain), pale-sand beaches kept on every shore since the algae
 // regrows from them (the courts' sand rings in the same pale sand), a paved road (Paths,
-// twice as fast, nothing grows on it) two vertices wide down every branch that forks on, the land
+// half again as fast, nothing grows on it) two vertices wide down every branch that forks on, the land
 // bridges grass and beach like the branches (reef flats until revision 8), and the open ocean
 // deep where it is kDeepReach tiles from land in bodies of at least kDeepLeast vertices that reach
 // out beyond the pads' ring. The straits and lagoons inside the fans stay
@@ -133,7 +133,7 @@ constexpr int kDeepReach = 8;
 constexpr int kDeepLeast = 64;
 // One algae clump per this many tiles of shallows at 100, all on the share of each colony's
 // shallows where algae regrows most readily.
-constexpr int kAlgaeTilesPerClump = 35;
+constexpr int kAlgaeTilesPerClump = 850;
 constexpr double kAlgaeBestShare = 0.3;
 constexpr double kHomeLean = 0.6;
 // Forks carrying stone, in tenths of a percent at 100, and a deposit's size from the home end of
@@ -1121,7 +1121,7 @@ GeneratorDefinition coralDefinition()
 		// tropical reef, drawn from the terrain catalogue (paved roads, reef-flat bridges, deep
 		// ocean, lush grass and pale sand looks, no sand patches). Revision 6: algae regrows near
 		// any coast now, so its best-growing water moved.
-		8, // 8: land bridges are grass and beach like the branches, not reef flats
+		9, // 9: about 25 algae tiles a colony
 		false,
 		// Forks from the trunk to the tips; how far each fork's children turn from their parent's
 		// heading, in degrees either side; the trunk's width in tiles (branches taper from it); the
@@ -1159,6 +1159,8 @@ GeneratorDefinition coralDefinition()
 		true,
 		validateRequest,
 		validateWorld,
-		{"terrain:natural", "feature:islands", "feature:ocean", "style:sprawling",
-		 "fairness:repeated-wedge"}};
+		{"terrain:natural", "style:tight-building", "style:sprawling", "style:expansion",
+		 "water:dominant", "land:connected", "access:chokepoints", "homes:defined", "center:prize",
+		 "fruit:contested", "vegetation:moderate", "economy:balanced", "layout:recursive",
+		 "feature:ocean", "feature:roads", "feature:causeways", "fairness:repeated-wedge"}};
 }

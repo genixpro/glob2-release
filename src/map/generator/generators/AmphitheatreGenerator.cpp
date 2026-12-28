@@ -734,7 +734,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 	for (int i = 0; i < n; ++i)
 		if (L.bay[i])
 			bayOf[i] = L.territory[i];
-	seedAlgae(map, context, t, "amphitheatre-algae", o.algae, AlgaeBand::shallows(1, 4), bayOf,
+	seedAlgae(map, context, t, "amphitheatre-algae", o.algae, AlgaeBand::shallows(1, 4, 140), bayOf,
 			  teams);
 	secureStartingCrops(game, context, t, 24, 32, 0, &none);
 	reopenCrampedStarts(game, context, {o.wheat, o.wood, o.stone, o.algae, o.fruit}, 24, 32, 0,
@@ -901,7 +901,7 @@ GeneratorDefinition amphitheatreDefinition()
 		"amphitheatre",
 		23,
 		"Amphitheatre",
-		11, // 11: every starting tower opens with full bullets and a full stone reserve
+		12, // 12: about 25 algae tiles a colony
 		false,
 		// Rings of wall; each ramp's width in tiles; the pit's radius and each terrace's width as
 		// shares of the half side; every colony's inland seas together as a percentage of the smallest
@@ -936,6 +936,9 @@ GeneratorDefinition amphitheatreDefinition()
 		true,
 		validateRequest,
 		validateWorld,
-		{"terrain:arena", "feature:stone-walls", "feature:orchard", "style:siege",
-		 "style:contested-center", "fairness:repeated-wedge"}};
+		{"terrain:arena", "style:siege", "style:fortified", "water:moderate", "land:connected",
+		 "access:chokepoints", "homes:walled", "center:prize", "fruit:central",
+		 "vegetation:moderate", "economy:balanced", "layout:radial", "feature:lakes",
+		 "feature:volcanic", "feature:terraces", "feature:orchard", "feature:stone-walls",
+		 "fairness:repeated-wedge"}};
 }

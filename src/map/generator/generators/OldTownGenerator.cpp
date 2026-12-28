@@ -30,7 +30,7 @@ using namespace MapGeneration;
 // with hedged fields all round it.
 //
 // The town is a warped grid of irregular blocks (Tessellation.h). Every street between blocks is
-// paved: twice as fast to walk, nothing grows on it, and it can still be built on, so every
+// paved: half again as fast to walk, nothing grows on it, and it can still be built on, so every
 // building a player puts up closes a street: the players build the town's chokepoints themselves,
 // and a tower on a street fires over the houses into the next. Some blocks are plazas: every
 // colony's home is three of them (a fountain garden, a green for the swarm and a mason's yard), the extra plazas are paved
@@ -748,7 +748,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 								 int(scaledCount(plazaFertile * 10 / 100, o.wood)), 0, 0};
 		},
 		"town-stone", "town-fruit");
-	seedAlgae(map, context, t, "town-algae", o.algae, AlgaeBand::anyWater(50));
+	seedAlgae(map, context, t, "town-algae", o.algae, AlgaeBand::anyWater(440));
 	std::vector<unsigned char> stone(n, 0);
 	for (int i = 0; i < n; ++i)
 		stone[i] = map.getResource(t.remainderX(i), i / t.w).type == STONE;
@@ -812,7 +812,7 @@ GeneratorDefinition oldTownDefinition()
 		"old-town",
 		31,
 		"Old town",
-		10, // 10: Old town 2.0, urban blocks, paved streets, placed stone, ruined wall, climates
+		11, // 11: about 25 algae tiles a colony
 		false,
 		{GeneratorControl{"city-size", "City size", 40, 90, 5, 70, ControlGroup::Layout}
 			 .withSearchRange(55, 80),
@@ -838,5 +838,8 @@ GeneratorDefinition oldTownDefinition()
 		true,
 		designFailure<design>,
 		validateWorld,
-		{"terrain:urban", "feature:stone-walls", "feature:lakes", "feature:farmland", "style:tight-building"}};
+		{"terrain:urban", "style:tight-building", "water:moderate", "land:connected",
+		 "access:chokepoints", "homes:open", "center:prize", "fruit:contested", "fruit:central",
+		 "vegetation:moderate", "economy:rich-wheat", "layout:grid", "feature:lakes",
+		 "feature:orchard", "feature:farmland", "feature:stone-walls", "feature:roads"}};
 }

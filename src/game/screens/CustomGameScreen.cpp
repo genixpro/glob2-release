@@ -1,3 +1,4 @@
+#include "ui/Help.h"
 #include <BuildFeatures.h>
 #include "ui/DiagnosticText.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -23,6 +24,7 @@
 #include "GeneratorRegistry.h"
 #include "GeneratorText.h"
 #include "GlobalContainer.h"
+#include "LandscapeGallery.h"
 #include "LandscapePickerScreen.h"
 #include "LandscapePreviewer.h"
 #include "LobbyMapCatalog.h"
@@ -202,13 +204,25 @@ CustomGameScreen::CustomGameScreen(GAGGUI::ScreenStack &screens) : screens(scree
 void CustomGameScreen::selectTab(int tab)
 {
 	currentTab = std::clamp(tab, 0, 2);
+	customizing = false;
 	preview->cancelDrag();
 	host().closePopup();
 	invalidate();
 }
 
+void CustomGameScreen::onEvent(const SDL_Event &event)
+{
+	if (gallery && galleryShown)
+		gallery->onEvent(event);
+}
+
 bool CustomGameScreen::interceptEvent(const SDL_Event &event)
 {
+	// The Customize page is one task: no tab shortcuts until it is done or cancelled.
+	if (customizing)
+		return false;
+	if (gallery && galleryShown && gallery->interceptEvent(event))
+		return true;
 	if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL) && event.key.key >= SDLK_1 &&
 		event.key.key <= SDLK_3)
 	{
@@ -381,46 +395,111 @@ std::vector<std::pair<int, GenerationRequest>> CustomGameScreen::landscapeEntrie
 	return entries;
 }
 
-LandscapePickerScreen *CustomGameScreen::chooseLandscape()
+std::vector<LandscapeGallery::Entry> CustomGameScreen::galleryEntries(std::vector<int> &methods, int &selected) const
 {
-	const auto entries = landscapeEntries();
-	std::vector<LandscapePickerScreen::Entry> shown;
-	int selected = 0;
-	for (const auto &[method, request] : entries)
+	std::vector<LandscapeGallery::Entry> shown;
+	methods.clear();
+	selected = 0;
+	for (const auto &[method, request] : landscapeEntries())
 	{
 		if (method == setup.generator.method)
 			selected = int(shown.size());
-		LandscapePickerScreen::Entry entry{generatorName(request), request, method};
+		LandscapeGallery::Entry entry{generatorName(request), request, method};
 		entry.tags = request.definition().tags;
 		shown.push_back(std::move(entry));
+		methods.push_back(method);
 	}
+	return shown;
+}
+
+void CustomGameScreen::takeSharedSettings(int wDec, int hDec, int teams)
+{
+	if (wDec == setup.generator.wDec && hDec == setup.generator.hDec && teams == setup.capacity)
+		return;
+	setup.generator.wDec = wDec;
+	setup.generator.hDec = hDec;
+	setup.generator.nbTeams = teams;
+	setup.setCapacity(teams);
+	++setup.mapRevision;
+	invalidatePreview();
+}
+
+// The gallery lives in the Map tab on layouts wide enough to show it beside the preview. It is
+// the same component LandscapePickerScreen wraps, so narrower layouts lose nothing by opening
+// that sheet instead (see chooseLandscape).
+void CustomGameScreen::ensureGallery()
+{
+	if (gallery)
+		return;
+	int selected = 0;
+	auto shown = galleryEntries(galleryMethods, selected);
+	gallery = std::make_unique<LandscapeGallery>(*this, std::move(shown), selected);
+	// Return starts the match here, and arrows belong to whichever control has focus.
+	gallery->keysWithoutFocus = false;
+	gallery->onSharedChanged = [this]
+	{ takeSharedSettings(gallery->sharedWDec(), gallery->sharedHDec(), gallery->sharedTeams()); };
+	galleryApplied = selected;
+	gallerySelection = selected;
+}
+
+void CustomGameScreen::syncGallery(Uint32 tick)
+{
+	const auto &g = setup.generator;
+	// Size and colony count are edited beside the preview; the cards follow them.
+	if (!host().interacting() &&
+		(gallery->sharedWDec() != g.wDec || gallery->sharedHDec() != g.hDec || gallery->sharedTeams() != setup.capacity))
+		gallery->setShared({{"width", g.wDec}, {"height", g.hDec}, {"teams", setup.capacity}});
+	// A landscape chosen some other way (the sheet, before the window was widened).
+	if (gallery->selection() == galleryApplied && galleryMethods[std::size_t(galleryApplied)] != g.method)
+	{
+		const auto found = std::find(galleryMethods.begin(), galleryMethods.end(), g.method);
+		if (found != galleryMethods.end())
+		{
+			galleryApplied = gallerySelection = int(found - galleryMethods.begin());
+			gallery->select(galleryApplied);
+		}
+	}
+	gallery->onTimer(tick);
+	// Picking a card plays the map it shows. Wait for that map, and for the selection to rest
+	// a moment so arrowing across the grid does not generate every map on the way.
+	const int selection = gallery->selection();
+	if (selection != gallerySelection)
+	{
+		gallerySelection = selection;
+		gallerySelectedAt = tick;
+	}
+	if (selection == galleryApplied || Sint32(tick - gallerySelectedAt) < 200)
+		return;
+	const auto seed = gallery->chosenSeed();
+	if (!seed && !gallery->selectionFailed())
+		return;
+	galleryApplied = selection;
+	const GenerationRequest request = gallery->chosenRequest();
+	applyLandscape(galleryMethods[std::size_t(selection)], seed, seed ? &request : nullptr);
+}
+
+LandscapePickerScreen *CustomGameScreen::chooseLandscape()
+{
+	std::vector<int> methods;
+	int selected = 0;
+	auto shown = galleryEntries(methods, selected);
 	auto picker = std::make_unique<LandscapePickerScreen>(
 		tr("Landscape"), std::move(shown), selected);
 	auto *result = picker.get(); // Non-owning; ScreenStack retains ownership through completion.
 	screens.push(std::move(picker),
-				 [this, entries](GAGGUI::Screen &screen, int result)
+				 [this, methods](GAGGUI::Screen &screen, int result)
 				 {
 					 auto &picker = static_cast<LandscapePickerScreen &>(screen);
 					 // Size and colony count are shared lobby settings the picker can also change (FEEDBACK
 					 // 2026-09-17); bring them back whether or not a landscape was actually picked, so backing
 					 // out still keeps what was chosen there.
-					 if (picker.sharedWDec() != setup.generator.wDec ||
-						 picker.sharedHDec() != setup.generator.hDec ||
-						 picker.sharedTeams() != setup.capacity)
-					 {
-						 setup.generator.wDec = picker.sharedWDec();
-						 setup.generator.hDec = picker.sharedHDec();
-						 setup.generator.nbTeams = picker.sharedTeams();
-						 setup.setCapacity(picker.sharedTeams());
-						 ++setup.mapRevision;
-						 invalidatePreview();
-					 }
+					 takeSharedSettings(picker.sharedWDec(), picker.sharedHDec(), picker.sharedTeams());
 					 if (result == QUIT_APPLICATION)
 						 endExecute(QUIT_APPLICATION);
-					 else if (result >= 0 && result < int(entries.size()))
+					 else if (result >= 0 && result < int(methods.size()))
 					 {
 						 const GenerationRequest request = picker.chosenRequest();
-						 applyLandscape(entries[result].first, picker.chosenSeed(), &request);
+						 applyLandscape(methods[std::size_t(result)], picker.chosenSeed(), &request);
 					 }
 				 });
 	return result;
@@ -483,6 +562,8 @@ void CustomGameScreen::repeatCurrentMap()
 			return;
 		}
 		setup.random = false;
+		customizing = false;
+		gallery.reset();
 		quality = {};
 		++setup.mapRevision;
 		loadMap(repeated);
@@ -520,6 +601,53 @@ void CustomGameScreen::randomizeParameters()
 	++setup.mapRevision;
 	invalidatePreview();
 	previewDue = SDL_GetTicks();
+}
+
+void CustomGameScreen::parameterChanged()
+{
+	chosenSeed.reset();
+	++setup.mapRevision;
+	invalidatePreview();
+}
+
+void CustomGameScreen::customize()
+{
+	if (!setup.random || customizing)
+		return;
+	customizing = true;
+	customizeGenerator = setup.generator;
+	customizeCapacity = setup.capacity;
+	customizeSeed = chosenSeed;
+	customizeRevision = setup.mapRevision;
+	preview->cancelDrag();
+	host().closePopup();
+	invalidate();
+}
+
+void CustomGameScreen::finishCustomize(bool keep)
+{
+	if (!customizing)
+		return;
+	customizing = false;
+	preview->cancelDrag();
+	host().closePopup();
+	// Cancel puts back the parameters the page opened with; a plain reroll changed none.
+	if (!keep && setup.mapRevision != customizeRevision)
+	{
+		setup.generator = customizeGenerator;
+		setup.setCapacity(customizeCapacity);
+		chosenSeed = customizeSeed;
+		randomAttempts = 0;
+		++setup.mapRevision;
+		invalidatePreview();
+		previewDue = SDL_GetTicks();
+	}
+	// The gallery's cards were rolled with the parameters each landscape had when it was
+	// built. Edits kept here belong on the selected card too, or picking another landscape
+	// and coming back would return to the old ones.
+	else if (keep && setup.generator.options != customizeGenerator.options)
+		gallery.reset();
+	invalidate();
 }
 
 bool CustomGameScreen::drawRandomParameters()
@@ -909,6 +1037,8 @@ void CustomGameScreen::onTimer(Uint32 tick)
 	}
 	if (candidates && !candidates->busy())
 		collectCandidates();
+	if (gallery && galleryShown && setup.random)
+		syncGallery(tick);
 	if (busyBefore != previewBusy() || validBefore != validMap || messageBefore != message)
 		invalidate();
 }
@@ -992,6 +1122,9 @@ void CustomGameScreen::setMapMode(bool random)
 	// and replace the premade choice (the lobby now opens on a random map, so a player can reach
 	// the library while its first preview is still rolling).
 	candidates.reset();
+	customizing = false;
+	if (!random)
+		gallery.reset();
 	if (random)
 	{
 		setup.setCapacity(setup.generator.nbTeams);
@@ -1081,6 +1214,9 @@ Element CustomGameScreen::build(const Presentation &p)
 	}
 	GAGCore::ApplicationHost::customGameReady(validMap && !previewBusy() && setup.validation().empty());
 	const bool narrow = p.compact() || p.safe.w < p.pt(720);
+	galleryShown = false;
+	if (customizing && setup.random)
+		return customizePage(p, narrow);
 	auto speed = globalContainer->settings;
 	speed.gameSpeed = setup.speed;
 	// Phones keep the Map / Players / Rules flow with Back and Next.
@@ -1109,6 +1245,8 @@ Element CustomGameScreen::build(const Presentation &p)
 		const bool tabRowIcons = !topActions || p.safe.w >= p.textPt(760);
 		options.icon = tabRowIcons ? rowIcon(p, tabIcons[i]) : fe::IconRef{};
 		options.iconSize = narrow || topActions ? 20 : 24;
+		const char *topics[] = {"setup map", "setup players", "setup rules"};
+		Glob2UI::setHelp(options, topics[i]);
 		auto tab = fe::button("tab/" + std::to_string(i), titles[std::size_t(i)], [this, i] { selectTab(i); }, options);
 		// Desktop tabs carry their current choice underneath, as before.
 		tabs.push_back(fe::expanded(narrow || topActions ? tab : fe::column({tab, fe::caption(details[std::size_t(i)])}, {p.pt(2)})));
@@ -1142,17 +1280,17 @@ Element CustomGameScreen::build(const Presentation &p)
 	if (phoneFlow)
 	{
 		const int tab = currentTab;
-		footerActions.push_back({"back", tr("Back"), [this, tab] { tab > 0 ? selectTab(tab - 1) : endExecute(CANCEL); }, false, SDLK_ESCAPE, true, backIcon});
+		footerActions.push_back({"back", tr("Back"), [this, tab] { tab > 0 ? selectTab(tab - 1) : endExecute(CANCEL); }, false, SDLK_ESCAPE, true, backIcon, {}, "back"});
 		if (tab < 2)
-			footerActions.push_back({"start", tr("Next"), [this, tab] { selectTab(tab + 1); }, true, SDLK_RETURN, true, fe::uiIcon(fe::UIIcon::ChevronRight)});
+			footerActions.push_back({"start", tr("Next"), [this, tab] { selectTab(tab + 1); }, true, SDLK_RETURN, true, fe::uiIcon(fe::UIIcon::ChevronRight), {}, "setup next"});
 		else
-			footerActions.push_back({"start", startLabel, [this] { launch(); }, true, SDLK_RETURN, ready, fe::uiIcon(startIcon), note});
+			footerActions.push_back({"start", startLabel, [this] { launch(); }, true, SDLK_RETURN, ready, fe::uiIcon(startIcon), note, "launch"});
 	}
 	else
 	{
-		footerActions.push_back({"back", tr("Back"), [this] { endExecute(CANCEL); }, false, SDLK_ESCAPE, true, backIcon});
+		footerActions.push_back({"back", tr("Back"), [this] { endExecute(CANCEL); }, false, SDLK_ESCAPE, true, backIcon, {}, "back"});
 		// The note under the map says why the match cannot start; inspection reports it too.
-		footerActions.push_back({"start", startLabel, [this] { launch(); }, true, SDLK_RETURN, ready, fe::uiIcon(startIcon), note});
+		footerActions.push_back({"start", startLabel, [this] { launch(); }, true, SDLK_RETURN, ready, fe::uiIcon(startIcon), note, "launch"});
 	}
 	auto actionRow = fe::actions(std::move(footerActions), p);
 	// Short landscape phones keep their few lines for the tab: the tabs already say it all.
@@ -1179,6 +1317,11 @@ Element CustomGameScreen::build(const Presentation &p)
 	}
 	else
 		panel = fe::card(fe::column({fe::row(std::move(tabs), {p.pt(6)}), fe::expanded(body), fe::divider(), footerColumn}, {p.pt(8)}), cardOptions);
+	return framed(p, panel);
+}
+
+Element CustomGameScreen::framed(const Presentation &p, Element panel) const
+{
 	if (p.touch)
 		return fe::center(fe::maxWidth(p.pt(1120), panel));
 	// The desktop lobby fills the window inside a margin, as before.
@@ -1249,137 +1392,80 @@ Element CustomGameScreen::mapTab(const Presentation &p, bool narrow)
 									},
 									listOptions));
 		if (validMap)
-			left.push_back(fe::button("map/parameters", tr("Size and parameters"), [this] { repeatCurrentMap(); },
-				{.enabled = !previewBusy(), .flat = true, .alignLeft = true, .icon = fe::uiIcon(fe::UIIcon::Settings)}));
+			left.push_back(fe::button("map/parameters", tr("Repeat map"), [this] { repeatCurrentMap(); },
+				{.enabled = !previewBusy(), .flat = true, .alignLeft = true, .icon = fe::uiIcon(fe::UIIcon::Layout)}));
+	}
+	else if (!narrow)
+	{
+		// Wide layouts browse every landscape right here, each card a real map at the size and
+		// colony count set beside the preview.
+		ensureGallery();
+		galleryShown = true;
+		LandscapeGallery::Layout layout;
+		layout.compact = true;
+		layout.sharedControls = false;
+		left.push_back(fe::expanded(gallery->build(p, std::move(layout))));
 	}
 	else
 	{
-		auto &g = setup.generator;
-		auto changed = [this]
-		{
-			chosenSeed.reset();
-			++setup.mapRevision;
-			invalidatePreview();
-		};
-		left.push_back(
-			fe::field(tr("Landscape"), fe::chooser("generator/landscape", generatorName(g),
-												   [this] { chooseLandscape(); })));
-		GenerationRequest defaults;
-		defaults.setMethodDefaults(g.method, g.catalogSnapshot());
-		applyDeviceColonies(defaults);
-		applyDeviceMapSize(defaults, defaults.nbTeams);
-		const bool atDefaults = g.options == defaults.options && g.wDec == defaults.wDec && g.hDec == defaults.hDec && setup.capacity == defaults.nbTeams;
-		left.push_back(fe::wrap({fe::button("generator/reset", tr("Reset to defaults"), [this] { resetParameters(); },
-											{.enabled = !atDefaults, .icon = fe::uiIcon(fe::UIIcon::Reset)}),
-								 fe::button("generator/random", tr("Random parameters"), [this] { randomizeParameters(); },
-											{.icon = fe::uiIcon(fe::UIIcon::Dice)})},
-								{-1, p.pt(150)}));
-		auto discrete = [&](const GenerationRequest::Control &c, const std::string &id)
-		{
-			std::vector<std::string> options;
-			for (int v : c.values())
-				options.push_back(c.isChoice() ? generatorText(g.definition(), c.valueLabel(v))
-											   : std::to_string(c.displayValue(v)));
-			left.push_back(fe::field(generatorText(g.definition(), c.label),
-									 fe::choice(id, options, c.indexOf(c.get(g)),
-												[this, c, changed](int i)
-												{
-													c.set(setup.generator, c.valueAt(i));
-													if (c.id == "teams")
-														setup.setCapacity(setup.generator.nbTeams);
-													changed();
-												}),
-									 {"", 160}));
-		};
-		for (const auto &c : GenerationRequest::sharedControls())
-			if (c.id != "workers")
-			{
-				if (c.id == "teams")
-					g.nbTeams = setup.capacity;
-				discrete(c, c.id == "width" ? "generator/width" : c.id == "height" ? "generator/height" : "generator/colonies");
-			}
-		left.push_back(fe::caption(tr("Starting workers: Game Rules tab.")));
-		for (int section = 0; section < 3; ++section)
-		{
-			const char *sectionName = section == 0 ? "Terrain" : section == 1 ? "Resources" : "Layout";
-			fe::ButtonOptions header;
-			header.selected = expanded[section];
-			header.alignLeft = true;
-			header.icon = fe::uiIcon(section == 0 ? fe::UIIcon::Terrain : section == 1 ? fe::UIIcon::Resources : fe::UIIcon::Layout);
-			// The chevron at the right edge shows whether the section is open.
-			auto chevron = fe::uiIcon(expanded[section] ? fe::UIIcon::ChevronDown : fe::UIIcon::ChevronRight);
-			left.push_back(fe::stack({fe::button("generator/section/" + std::to_string(section), tr(sectionName),
-												 [this, section] { expanded[section] = !expanded[section]; }, header),
-									  fe::padding(fe::Insets::symmetric(p.pt(10), 0),
-												  fe::row({fe::expanded(fe::spacer()), fe::icon(chevron)}, {0, fe::CrossAlign::Center}))}));
-			if (!expanded[section])
-				continue;
-			bool any = false;
-			for (const auto &c : g.definition().controls)
-			{
-				if (static_cast<int>(c.group) != section)
-					continue;
-				any = true;
-				const std::string id = "generator/" + c.id;
-				if (c.isToggle())
-				{
-					left.push_back(fe::toggle(id, generatorText(g.definition(), c.label),
-											  c.get(g) != 0,
-											  [this, c, changed](bool on)
-											  {
-												  c.set(setup.generator, on ? 1 : 0);
-												  changed();
-											  }));
-					continue;
-				}
-				if (c.powerOfTwo || !c.allowedValues.empty())
-				{
-					discrete(c, id);
-					continue;
-				}
-				auto apply = [this, c, changed](int v)
-				{
-					if (c.get(setup.generator) != c.normalize(v))
-					{
-						c.set(setup.generator, v);
-						changed();
-					}
-				};
-				if ((c.maximum - c.minimum) / c.step > 8)
-				{
-					fe::SliderOptions options;
-					options.valueText = std::to_string(c.get(g));
-					options.caption = generatorText(g.definition(), c.label);
-					left.push_back(fe::slider(id, (c.get(g) - c.minimum) / c.step, 0, (c.maximum - c.minimum) / c.step,
-											  [c, apply](int i) { apply(c.minimum + i * c.step); }, options));
-				}
-				else
-				{
-					fe::StepperOptions options;
-					options.step = c.step;
-					left.push_back(
-						fe::field(generatorText(g.definition(), c.label),
-								  fe::stepper(id, c.get(g), c.minimum, c.maximum, apply, options),
-								  {"", 160}));
-				}
-			}
-			if (!any)
-				left.push_back(fe::caption(tr(section == 1 ? "This landscape uses fixed resource placement." : "Dimensions and colony count are set above.")));
-			// Repetition transforms the completed roll, not the landscape's
-			// construction settings. Keep it after the advanced layout fields.
-			if (section == 2 && !forRoom)
-				left.push_back(fe::button("generator/repeat", tr("Size and parameters"), [this] { repeatCurrentMap(); },
-					{.enabled = validMap && !previewBusy(), .flat = true, .alignLeft = true, .icon = fe::uiIcon(fe::UIIcon::Settings)}));
-		}
+		// Narrow layouts name the landscape on one prominent card that opens the same gallery
+		// as a full-window sheet.
+		fe::ButtonOptions card;
+		card.minHeight = 1;
+		card.accessibleLabel = tr("Landscape") + ": " + generatorName(setup.generator);
+		Glob2UI::setHelp(card, "landscape");
+		auto content = fe::padding(fe::Insets::symmetric(p.pt(12), p.pt(8)),
+								   fe::row({fe::expanded(fe::column({fe::caption(tr("Landscape")), fe::heading(generatorName(setup.generator))}, {p.pt(2)})),
+											fe::icon(fe::uiIcon(fe::UIIcon::ChevronRight))},
+										   {p.pt(8), fe::CrossAlign::Center}));
+		left.push_back(fe::stack({fe::button("generator/landscape", "", [this] { chooseLandscape(); }, card), content}));
 	}
-	auto leftParts = left;
-	auto leftColumn = fe::column(std::move(left), {p.pt(8)});
 
-	std::vector<Element> right;
-	right.push_back(
-		narrow
-			? fe::paragraph(setup.random ? generatorName(setup.generator) : mapHeader.getMapName())
-			: fe::heading(setup.random ? generatorName(setup.generator) : mapHeader.getMapName()));
+	std::vector<Element> right = previewPane(p, narrow ? 240 : setup.random ? 400 : 440, !narrow);
+	if (setup.random)
+	{
+		// The three choices every match needs sit with the map they shape; everything else a
+		// landscape offers is one step away under Customize.
+		if (!narrow)
+			right.push_back(sharedControls(p));
+		right.push_back(fe::wrap({rerollButton(), fe::button("map/customize", tr("Customize"), [this] { customize(); },
+															 {.icon = fe::uiIcon(fe::UIIcon::Settings)})},
+								 {p.pt(8), p.pt(140), 2}));
+	}
+	auto rightColumn = fe::column(std::move(right), {p.pt(8)});
+	if (narrow)
+	{
+		// Phones: the map mode, the landscape and its size, then the preview they produce. A
+		// premade library keeps the preview above its list, as before.
+		if (setup.random)
+		{
+			left.push_back(sharedControls(p));
+			left.push_back(rightColumn);
+			return fe::scroll("lobby/map", fe::column(std::move(left), {p.pt(12)}));
+		}
+		if (p.compact() && !left.empty())
+		{
+			Element mode = left.front();
+			left.erase(left.begin());
+			return fe::scroll("lobby/map", fe::column({mode, rightColumn, fe::column(std::move(left), {p.pt(8)})}, {p.pt(12)}));
+		}
+		return fe::scroll("lobby/map", fe::column({rightColumn, fe::column(std::move(left), {p.pt(8)})}, {p.pt(12)}));
+	}
+	auto leftColumn = fe::column(std::move(left), {p.pt(8)});
+	// The gallery scrolls its own grid, so its pane does not scroll as a whole.
+	Element leftPane = setup.random ? leftColumn : fe::scroll("lobby/map", leftColumn);
+	if (setup.random)
+		leftPane->key = "lobby/map";
+	return fe::row({fe::expanded(leftPane, 11), fe::expanded(fe::scroll("lobby/map/side", rightColumn), 9)},
+				   {p.pt(16), fe::CrossAlign::Stretch});
+}
+
+// The map's name, size, start quality and picture, shared by the Map tab and the Customize page.
+std::vector<Element> CustomGameScreen::previewPane(const Presentation &p, int previewSize, bool withHeading)
+{
+	std::vector<Element> pane;
+	const std::string name = setup.random ? generatorName(setup.generator) : mapHeader.getMapName();
+	pane.push_back(withHeading ? fe::heading(name) : fe::paragraph(name));
 	const std::string dimensions = validMap ? std::to_string(preview->getLastWidth()) + " x " + std::to_string(preview->getLastHeight())
 							   : setup.random ? std::to_string(1 << setup.generator.wDec) + " x " + std::to_string(1 << setup.generator.hDec)
 											  : "";
@@ -1391,23 +1477,25 @@ Element CustomGameScreen::mapTab(const Presentation &p, bool narrow)
 		char summary[96];
 		std::snprintf(summary, sizeof summary, "%s %.2f", tr("Fairness").c_str(), quality.fairness);
 		infoRow.push_back(fe::caption(summary));
-		infoRow.push_back(p.touch ? fe::compactButton(
-										"quality/info", tr("Start quality"), fe::UIIcon::Info,
-										[this] { showStartQuality(); }, p)
-								  : fe::button("quality/info", "", [this] { showStartQuality(); },
-											   {.flat = true, .role = fe::FontRole::Support, .minHeight = 24,
-												.tooltip = tr("Start quality"), .accessibleLabel = tr("Start quality"),
-												.icon = fe::uiIcon(fe::UIIcon::Info)}));
+		fe::ButtonOptions info;
+		info.flat = true;
+		info.role = fe::FontRole::Support;
+		info.minHeight = 24;
+		info.accessibleLabel = tr("Start quality");
+		info.icon = fe::uiIcon(fe::UIIcon::Info);
+		Glob2UI::setHelp(info, "quality");
+		auto show = [this] { showStartQuality(); };
+		infoRow.push_back(p.touch ? fe::compactButton("quality/info", info.accessibleLabel, fe::UIIcon::Info, show, p, info)
+								  : fe::button("quality/info", "", show, info));
 	}
-	right.push_back(fe::row(std::move(infoRow), {p.pt(6), fe::CrossAlign::Center}));
+	pane.push_back(fe::row(std::move(infoRow), {p.pt(6), fe::CrossAlign::Center}));
 	// A reroll invalidates the launch snapshot, not the image being displayed.
 	// Keep its geometry, terrain and instructions until the replacement is ready.
 	const bool displayPreview = validMap || (previewBusy() && preview->isThumbnailLoaded());
-	const int previewSize = narrow ? 240 : 440;
 	if (displayPreview)
 	{
-		right.push_back(fe::center(fe::mapPreview("map/preview", *preview, previewSize)));
-		right.push_back(fe::caption(tr("Map preview controls")));
+		pane.push_back(fe::center(fe::mapPreview("map/preview", *preview, previewSize)));
+		pane.push_back(fe::caption(tr("Map preview controls")));
 	}
 	else
 	{
@@ -1415,33 +1503,226 @@ Element CustomGameScreen::mapTab(const Presentation &p, bool narrow)
 		placeholder.color = theme().palette.placeholder;
 		placeholder.shadow = false;
 		placeholder.padding = 0;
-		right.push_back(fe::center(fe::card(fe::sized({p.pt(previewSize), p.pt(previewSize)}, fe::empty()), placeholder)));
-		right.push_back(fe::caption(tr(previewBusy() ? "Map preview controls" : "Preview unavailable. Adjust settings or start to retry.")));
+		pane.push_back(fe::center(fe::card(fe::sized({p.pt(previewSize), p.pt(previewSize)}, fe::empty()), placeholder)));
+		pane.push_back(fe::caption(tr(previewBusy() ? "Map preview controls" : "Preview unavailable. Adjust settings or start to retry.")));
 	}
-	if (setup.random)
-		right.push_back(fe::center(
-			fe::compactButton("map/randomize", tr("Randomize"), fe::UIIcon::Refresh,
-							  [this]
-							  {
-								  // Same settings, new seed: generateMap draws a fresh root seed on every run.
-								  invalidatePreview();
-								  previewDue = SDL_GetTicks();
-							  },
-							  p, {.enabled = setup.validation().empty() && !previewBusy(), .icon = fe::uiIcon(fe::UIIcon::Refresh)})));
-	auto rightColumn = fe::column(std::move(right), {p.pt(8)});
+	return pane;
+}
+
+// Same settings, new seed: generateMap draws a fresh root seed on every run.
+Element CustomGameScreen::rerollButton()
+{
+	return fe::button("map/randomize", tr("Randomize"),
+					  [this]
+					  {
+						  invalidatePreview();
+						  previewDue = SDL_GetTicks();
+					  },
+					  {.enabled = setup.validation().empty() && !previewBusy(), .icon = fe::uiIcon(fe::UIIcon::Refresh)});
+}
+
+namespace
+{
+auto parameterHelp(const GenerationRequest::Control &c)
+{
+	auto tip = fe::tooltip(c.id == "workers" ? "rule workers" : "generator " + c.id);
+	return tip.summary.empty() ? fe::tooltip("generator parameter") : tip;
+}
+} // namespace
+
+// Width, height and colony count: what every landscape shares, each a labelled dropdown.
+Element CustomGameScreen::sharedControls(const Presentation &p)
+{
+	auto &g = setup.generator;
+	std::vector<Element> cells;
+	for (const auto &c : GenerationRequest::sharedControls())
+	{
+		if (c.id == "workers")
+			continue;
+		if (c.id == "teams")
+			g.nbTeams = setup.capacity;
+		std::vector<std::string> options;
+		for (int v : c.values())
+			options.push_back(std::to_string(c.displayValue(v)));
+		auto choice = fe::choice(c.id == "width" ? "generator/width" : c.id == "height" ? "generator/height" : "generator/colonies",
+								 options, c.indexOf(c.get(g)),
+								 [this, c](int i)
+								 {
+									 c.set(setup.generator, c.valueAt(i));
+									 if (c.id == "teams")
+										 setup.setCapacity(setup.generator.nbTeams);
+									 parameterChanged();
+								 });
+		choice->help = parameterHelp(c);
+		cells.push_back(fe::column({fe::caption(generatorText(g.definition(), c.label)), choice}, {p.pt(2)}));
+	}
+	return fe::wrap(std::move(cells), {p.pt(8), p.pt(84), 3});
+}
+
+// One group of the landscape's own controls (0 Terrain, 1 Resources, 2 Layout).
+std::vector<Element> CustomGameScreen::parameterControls(int section)
+{
+	auto &g = setup.generator;
+	std::vector<Element> controls;
+	for (const auto &c : g.definition().controls)
+	{
+		if (static_cast<int>(c.group) != section || c.retired)
+			continue;
+		const std::string id = "generator/" + c.id;
+		if (c.isToggle())
+		{
+			controls.push_back(fe::toggle(id, generatorText(g.definition(), c.label), c.get(g) != 0,
+										  [this, c](bool on)
+										  {
+											  c.set(setup.generator, on ? 1 : 0);
+											  parameterChanged();
+										  }));
+			controls.back()->help = parameterHelp(c);
+			continue;
+		}
+		if (c.powerOfTwo || !c.allowedValues.empty())
+		{
+			std::vector<std::string> options;
+			for (int v : c.values())
+				options.push_back(c.isChoice() ? generatorText(g.definition(), c.valueLabel(v)) : std::to_string(c.displayValue(v)));
+			controls.push_back(fe::field(generatorText(g.definition(), c.label),
+										 fe::choice(id, options, c.indexOf(c.get(g)),
+													[this, c](int i)
+													{
+														c.set(setup.generator, c.valueAt(i));
+														parameterChanged();
+													}),
+										 {.controlWidth = 160, .tooltip = parameterHelp(c)}));
+			continue;
+		}
+		auto apply = [this, c](int v)
+		{
+			if (c.get(setup.generator) != c.normalize(v))
+			{
+				c.set(setup.generator, v);
+				parameterChanged();
+			}
+		};
+		if ((c.maximum - c.minimum) / c.step > 8)
+		{
+			fe::SliderOptions options;
+			options.valueText = std::to_string(c.get(g));
+			options.caption = generatorText(g.definition(), c.label);
+			controls.push_back(fe::slider(id, (c.get(g) - c.minimum) / c.step, 0, (c.maximum - c.minimum) / c.step,
+										  [c, apply](int i) { apply(c.minimum + i * c.step); }, options));
+			controls.back()->help = parameterHelp(c);
+		}
+		else
+		{
+			fe::StepperOptions options;
+			options.step = c.step;
+			controls.push_back(fe::field(generatorText(g.definition(), c.label),
+										 fe::stepper(id, c.get(g), c.minimum, c.maximum, apply, options),
+										 {.controlWidth = 160, .tooltip = parameterHelp(c)}));
+		}
+	}
+	return controls;
+}
+
+// Everything a landscape lets the player tune, on a page of its own: the parameters at the
+// left in plain groups, the map they produce at the right. Size and colony count stay on the
+// Map tab. Done keeps the changes; Cancel puts back what the page opened with.
+Element CustomGameScreen::customizePage(const Presentation &p, bool narrow)
+{
+	auto &g = setup.generator;
+	std::vector<Element> groups;
+	auto group = [&](const std::string &title, std::vector<Element> body)
+	{
+		body.insert(body.begin(), {fe::label(title), fe::divider()});
+		groups.push_back(fe::column(std::move(body), {p.pt(8)}));
+	};
+	static const char *const names[] = {"Terrain", "Resources", "Layout"};
+	for (int section = 0; section < 3; ++section)
+	{
+		auto controls = parameterControls(section);
+		if (!controls.empty())
+			group(tr(names[section]), {fe::wrap(std::move(controls), {p.pt(20), p.pt(250), 2})});
+	}
+	// Repetition transforms the completed roll, not the landscape's construction settings, so
+	// it comes last and says what it does to the roll.
+	if (!forRoom)
+		group(tr("Repeat map"),
+			  {fe::hint(tr("Repeating tiles the map shown side by side and keeps this roll.")),
+			   fe::align(fe::Alignment::TopLeft,
+						 fe::button("map/repeat", tr("Repeat map"), [this] { repeatCurrentMap(); },
+									{.enabled = validMap && !previewBusy(), .icon = fe::uiIcon(fe::UIIcon::Layout)}))});
+	GenerationRequest defaults;
+	defaults.setMethodDefaults(g.method, g.catalogSnapshot());
+	applyDeviceColonies(defaults);
+	applyDeviceMapSize(defaults, defaults.nbTeams);
+	const bool atDefaults = g.options == defaults.options && g.wDec == defaults.wDec && g.hDec == defaults.hDec && setup.capacity == defaults.nbTeams;
+	std::vector<fe::MenuAction> actions;
 	if (narrow)
 	{
-		// Phones: the map mode first, the preview, then the library, as before.
-		if (p.compact() && !leftParts.empty())
-		{
-			Element mode = leftParts.front();
-			leftParts.erase(leftParts.begin());
-			return fe::scroll("lobby/map", fe::column({mode, rightColumn, fe::column(std::move(leftParts), {p.pt(8)})}, {p.pt(12)}));
-		}
-		return fe::scroll("lobby/map", fe::column({rightColumn, leftColumn}, {p.pt(12)}));
+		// A phone keeps its fixed row for leaving the page; the two that act on every
+		// parameter scroll with them, under the last one.
+		fe::ButtonOptions reset, random;
+		reset.enabled = !atDefaults;
+		reset.icon = fe::uiIcon(fe::UIIcon::Reset);
+		Glob2UI::setHelp(reset, "generator reset");
+		random.icon = fe::uiIcon(fe::UIIcon::Dice);
+		Glob2UI::setHelp(random, "generator random");
+		groups.push_back(fe::wrap({fe::button("generator/reset", tr("Reset to defaults"), [this] { resetParameters(); }, reset),
+								   fe::button("generator/random", tr("Random parameters"), [this] { randomizeParameters(); }, random)},
+								  {p.pt(8), p.pt(155), 2}));
 	}
-	return fe::row({fe::expanded(fe::scroll("lobby/map", leftColumn), 11), fe::expanded(fe::scroll("lobby/map/side", rightColumn), 9)},
-				   {p.pt(16), fe::CrossAlign::Stretch});
+	else
+	{
+		actions.push_back({"generator/reset", tr("Reset to defaults"), [this] { resetParameters(); }, false, SDLK_UNKNOWN, !atDefaults,
+						   fe::uiIcon(fe::UIIcon::Reset), {}, "generator reset"});
+		actions.push_back({"generator/random", tr("Random parameters"), [this] { randomizeParameters(); }, false, SDLK_UNKNOWN, true,
+						   fe::uiIcon(fe::UIIcon::Dice), {}, "generator random"});
+	}
+	actions.push_back({"customize/cancel", tr("Cancel"), [this] { finishCustomize(false); }, false, SDLK_ESCAPE});
+	actions.push_back({"customize/done", tr("Done"), [this] { finishCustomize(true); }, true, SDLK_RETURN, true,
+					   fe::uiIcon(fe::UIIcon::Check)});
+	fe::ButtonOptions doneOptions;
+	doneOptions.primary = true;
+	doneOptions.shortcut = SDLK_RETURN;
+	doneOptions.icon = fe::uiIcon(fe::UIIcon::Check);
+	Element actionRow = narrow ? fe::row({fe::expanded(fe::button("customize/cancel", tr("Cancel"), [this] { finishCustomize(false); })),
+										  fe::expanded(fe::button("customize/done", tr("Done"), [this] { finishCustomize(true); },
+																  doneOptions))},
+										 {p.pt(8)})
+							   : fe::actions(std::move(actions), p);
+	auto parameters = fe::scroll("lobby/customize", fe::column(std::move(groups), {p.pt(18)}));
+
+	// The map stays in view while its parameters change: beside them when there is room,
+	// pinned above the scrolling list on a screen tall enough to leave that list some height.
+	const bool beside = !narrow || p.shortLandscape() || (p.safe.h < p.pt(620) && p.safe.w >= p.pt(520));
+	std::vector<Element> side = previewPane(p, !narrow ? 440 : beside ? 150 : 130, false);
+	side.erase(side.begin()); // The page title already names the landscape.
+	Element body;
+	if (beside)
+		side.push_back(fe::center(rerollButton()));
+	if (beside)
+		body = fe::row({fe::expanded(parameters, 11), fe::expanded(fe::scroll("lobby/customize/side", fe::column(std::move(side), {p.pt(8)})), narrow ? 7 : 9)},
+					   {p.pt(narrow ? 10 : 24), fe::CrossAlign::Stretch});
+	else
+	{
+		// A phone held upright: a small map with its size and reroll beside it leaves the
+		// parameters most of the screen.
+		// Large text needs the full width for the reroll's label.
+		const bool roomy = p.textGrowth <= 1.2;
+		auto pinned = roomy ? fe::row({side[1], fe::expanded(fe::column({side[0], rerollButton()}, {p.pt(8)}))},
+									  {p.pt(12), fe::CrossAlign::Center})
+							: fe::column({fe::row({side[1], fe::expanded(side[0])}, {p.pt(12), fe::CrossAlign::Center}), rerollButton()},
+										 {p.pt(8)});
+		body = fe::column({pinned, fe::divider(), fe::expanded(parameters)}, {p.pt(8)});
+	}
+	std::vector<Element> parts{fe::heading(tr("Customize") + ": " + generatorName(g)), fe::expanded(body)};
+	if (!message.empty())
+		parts.push_back(fe::hint(message));
+	parts.push_back(fe::divider());
+	parts.push_back(actionRow);
+	fe::CardOptions cardOptions;
+	cardOptions.padding = p.pt(narrow ? 10 : 16);
+	return framed(p, fe::card(fe::column(std::move(parts), {p.pt(8)}), cardOptions));
 }
 
 CustomGameScreen::ColonyFields CustomGameScreen::colonyFields(int i, const Presentation &p, const std::string &catalogIdentity)
@@ -1463,11 +1744,13 @@ CustomGameScreen::ColonyFields CustomGameScreen::colonyFields(int i, const Prese
 		controllerOptions.icons.push_back(fe::uiIcon(icon));
 	auto controller = fe::choice(id + "/controller", controllerNames, c.controller,
 								 [this, i](int value) { setup.setController(i, (CustomGameSetup::Controller)value); }, controllerOptions);
+	controller->help = fe::tooltip("controller");
 	std::vector<std::string> teams;
 	for (int j = 0; j < setup.capacity; ++j)
 		teams.push_back(tr("Team") + " " + std::to_string(j + 1));
 	auto team = fe::choice(id + "/team", teams, c.alliance,
 						   [this, i](int value) { setup.colonies[i].alliance = value; });
+	team->help = fe::tooltip("teams");
 	const bool hasAI = c.controller == CustomGameSetup::Computer || c.controller == CustomGameSetup::Shared;
 	Element aiControls;
 	if (hasAI)
@@ -1478,10 +1761,12 @@ CustomGameScreen::ColonyFields CustomGameScreen::colonyFields(int i, const Prese
 		auto ai = fe::semanticContext(
 			fe::choice(id + "/ai", names, selectedAI, [this, i](int value) { selectAI(i, value); }),
 			(catalogIdentity.empty() ? aiChoicesIdentity() : catalogIdentity) + ":" + id + ":" + std::to_string(int(c.controller)));
+		ai->inheritHelp(fe::tooltip("ai"));
 		// The strategy and counterplay behind the chosen AI, as a small (i) beside it.
 		fe::ButtonOptions infoOptions;
 		infoOptions.tooltip = tr("AI strategy");
 		infoOptions.accessibleLabel = infoOptions.tooltip;
+		Glob2UI::setHelp(infoOptions, "strategy");
 		infoOptions.icon = fe::uiIcon(fe::UIIcon::Info);
 		auto info = fe::width(p.pt(p.touch ? 48 : 34), fe::button(id + "/info", "", [this, i] { showAIProfile(i); }, infoOptions));
 		aiControls = fe::row({fe::expanded(ai), info}, {p.pt(6), fe::CrossAlign::Center});
@@ -1523,6 +1808,7 @@ Element CustomGameScreen::playersTab(const Presentation &p, bool narrow)
 	layoutOptions.controlEnabled = setup.activeColonies() > 1;
 	auto teams = fe::choice("teams", layoutNames, selectedLayout,
 							[this, layouts](int i) { setup.applyTeamLayout(layouts[std::size_t(i)]); }, layoutOptions);
+	teams->help = fe::tooltip("teams");
 	auto controllers = fe::caption(std::to_string(setup.controllerCount()) + " / " + std::to_string(Team::MAX_COUNT) + " " + tr("controllers"));
 	// One line led by its label on wide pages, like the colonies' own choices; stacked when narrow.
 	if (narrow)
@@ -1548,7 +1834,7 @@ Element CustomGameScreen::playersTab(const Presentation &p, bool narrow)
 				[this](int value) { selectAIForComputers(value); }, aiOptions),
 			catalogIdentity + ":computer-colonies" + subjects);
 		parts.push_back(fe::maxWidth(p.textPt(720),
-			fe::field(tr("AI for all computer colonies"), allAI, {"", 280})));
+			fe::field(tr("AI for all computer colonies"), allAI, {.controlWidth = 280, .tooltip = fe::tooltip("all ai")})));
 	}
 	if (!setup.humanColony())
 		parts.push_back(fe::caption(tr("You will watch this match.")));
@@ -1606,6 +1892,8 @@ Element rulesetCard(const std::string &key, const Ruleset &ruleset, bool selecte
 	options.selected = selected;
 	options.alignLeft = true;
 	options.minHeight = 1;
+	options.tooltip = name;
+	options.tooltipDetails = description;
 	options.accessibleLabel = chooser ? tr("Ruleset") + ": " + name + ", " + description : name + ", " + description;
 	Element text = fe::column({fe::label(name), fe::caption(description)}, {p.pt(2)});
 	// The selection is marked by more than its fill colour.
@@ -1744,6 +2032,14 @@ Element CustomGameScreen::ruleRow(const Rule &rule, const Presentation &p, bool 
 		narrowControl = choice;
 	}
 
+	auto tip = Glob2UI::tooltip(std::string("rule ") + rule.id);
+	if (tip.summary.empty()) tip = {label, tr(rule.help)};
+	if (!applies || !enabled) tip.details = tr(!applies ? "Premade maps retain their authored starting units." : "Combat is off, so the rules below have no effect.");
+	control->inheritHelp(tip);
+	if (narrowControl) narrowControl->help = tip;
+	auto caption = fe::paragraph(label);
+	caption->help = tip;
+
 	// Changed from the chosen ruleset: say so in words (not only colour), and offer a reset.
 	Element changedNote, reset;
 	if (setup.ruleChanged(rule, forRoom))
@@ -1757,6 +2053,7 @@ Element CustomGameScreen::ruleRow(const Rule &rule, const Presentation &p, bool 
 		options.flat = !p.touch;
 		options.tooltip = FormattableString(tr("Reset to %0")).arg(original);
 		options.accessibleLabel = label + ": " + options.tooltip;
+		options.tooltipDetails = Glob2UI::tooltip("reset").details;
 		auto action = [this, &rule] { setRuleValue(rule, setup.baseRuleset().value(rule, setup)); };
 		options.icon = fe::uiIcon(fe::UIIcon::Reset);
 		// Touch: a 48-point icon; pointer hosts name the action beside it.
@@ -1784,7 +2081,7 @@ Element CustomGameScreen::ruleRow(const Rule &rule, const Presentation &p, bool 
 				return fe::row({fe::expanded(fe::column({control, noteText || changedNote ? notes : nullptr}, {p.pt(2)})), resetSlot},
 							   {p.pt(8), fe::CrossAlign::Center});
 			}
-			Element labelBlock = fe::column({fe::paragraph(label), noteText, changedNote}, {p.pt(2)});
+			Element labelBlock = fe::column({caption, noteText, changedNote}, {p.pt(2)});
 			// Label and control side by side when both fit; otherwise the control goes under
 			// its label, and segments give way to a menu if they would wrap.
 			const int controlWidth = std::min(p.textPt(270), available.w / 2);

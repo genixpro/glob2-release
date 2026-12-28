@@ -209,10 +209,13 @@ GeneratorDefinition {lower}Definition()
 			true,
 			nullptr,
 			validateWorld,
-			// Catalog tags for the landscape picker's filters: several, one "terrain:" and every
-			// "feature:" a player would look for, a "style:", and a "fairness:" when the homes are
-			// fair by construction. Placeholders: replace them with the map's own.
-			{{"terrain:natural", "feature:lakes", "style:wide-open", "fairness:stamped-lattice"}}}};
+			// Catalog tags for the landscape picker's filters, from the vocabulary in
+			// GeneratorTags.h (docs/map-generators/tags.md): every required category, each
+			// "feature:" a player would look for, and a "fairness:" only when the homes are fair
+			// by construction. Placeholders: replace them with the map's own.
+			{{"terrain:natural", "style:wide-open", "water:moderate", "land:connected",
+			 "access:open", "homes:open", "center:none", "fruit:none", "vegetation:moderate",
+			 "economy:balanced", "layout:organic", "feature:lakes"}}}};
 }}
 '''
 
@@ -236,7 +239,7 @@ def used_legacy_ids():
 
 def append_keys(keys):
     listing = (TEXTS / 'texts.list.txt').read_text().split()
-    key_file = ROOT / listing[0]
+    key_file = TEXTS.parent / listing[0]
     existing = set(key_file.read_text().split('\n'))
     fresh = [k for k in keys if f'[{k}]' not in existing]
     if not fresh:
@@ -245,7 +248,7 @@ def append_keys(keys):
         for k in fresh:
             f.write(f'[{k}]\n')
     for name in listing[1:]:
-        table = ROOT / name
+        table = TEXTS.parent / name
         text = table.read_text()
         if text and not text.endswith('\n'):
             text += '\n'
@@ -279,10 +282,10 @@ def main():
     last_include = list(re.finditer(r'#include "[A-Za-z]+Generator\.h"\n', registry))[-1]
     registry = registry[:last_include.end()] + f'#include "{name}Generator.h"\n' + registry[last_include.end():]
     # New generators join the designed ones, ahead of the legacy families.
-    marker = 'ruggedArchipelagoDefinition()'
+    marker = 'OPTIONAL_GENERATOR(ruggedArchipelagoDefinition())'
     if marker not in registry:
         sys.exit('GeneratorRegistry.cpp no longer lists ruggedArchipelagoDefinition(); register by hand')
-    registry = registry.replace(marker, f'{lower}Definition(), {marker}', 1)
+    registry = registry.replace(marker, f'OPTIONAL_GENERATOR({lower}Definition()) {marker}', 1)
     REGISTRY.write_text(registry)
 
     manifest = SOURCE_MANIFEST.read_text()

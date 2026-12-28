@@ -230,7 +230,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 								 int(scaledCount(area / 1000, o.fruit))};
 		},
 		"fingerprint-stone", "fingerprint-fruit");
-	seedAlgae(map, context, t, "fingerprint-algae", o.algae, AlgaeBand::shallows(1, 6, 60));
+	seedAlgae(map, context, t, "fingerprint-algae", o.algae, AlgaeBand::shallows(1, 6, 600));
 	secureStartingCrops(game, context, t, 24, 32, 0, &L.stone);
 	reopenCrampedStarts(game, context, {o.wheat, o.wood, o.stone, o.algae, o.fruit}, 24, 32, 0,
 						&L.stone);
@@ -282,7 +282,7 @@ GeneratorDefinition fingerprintDefinition()
 		"fingerprint",
 		26,
 		"Fingerprint",
-		6,
+		7, // 7: about 25 algae tiles a colony
 		false,
 		{// FEEDBACK 2026-09-13: wavelength 30 and homes of 18 (were 20 and 12).
 		 GeneratorControl{"wavelength", "Wavelength", 12, 48, 2, 30, ControlGroup::Terrain}
@@ -307,5 +307,9 @@ GeneratorDefinition fingerprintDefinition()
 		true,
 		designFailure<design>,
 		validateWorld,
-		{"terrain:natural", "feature:river", "feature:maze", "style:tight-building"}};
+		{"terrain:natural", "style:tight-building", "water:scarce", "land:connected",
+		 "access:chokepoints", "homes:defined", "center:none", "fruit:scattered",
+		 "vegetation:sparse", "economy:scarce-wheat", "economy:scarce-wood", "economy:rich-stone",
+		 "layout:organic", "feature:lakes", "feature:river", "feature:islands",
+		 "feature:stone-walls", "feature:maze"}};
 }

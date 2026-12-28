@@ -815,7 +815,7 @@ bool generate(GenerationWorld &game, GenerationContext &context)
 			context.telemetry.fallback("hills.commons.saturated",
 									   "Valley grove placement exhausted its bounded search.", CHERRY);
 	}
-	seedAlgae(map, context, t, "rice-algae", o.algae, AlgaeBand::anyWater(100));
+	seedAlgae(map, context, t, "rice-algae", o.algae, AlgaeBand::anyWater(580));
 	// The shared guarantee can supply an awkwardly rasterized start. It does not alter
 	// terrain or create another stair. The finished summit room and every sand stair are
 	// checked below, so a repair cannot silently erase the map's defining geometry.
@@ -941,7 +941,7 @@ GeneratorDefinition hillsDefinition()
 	return {"hills",
 			46,
 			"Hills",
-			9,
+			10, // 10: about 25 algae tiles a colony
 			false,
 			{GeneratorControl{"extra-hills", "Unoccupied hills", 0, 4, 1, 0, ControlGroup::Layout}
 				 .withSearchRange(0, 2),
@@ -966,6 +966,9 @@ GeneratorDefinition hillsDefinition()
 			true,
 			designFailure<design>,
 			validateWorld,
-			{"terrain:natural", "feature:terraces", "feature:river", "feature:stone-walls",
-			 "feature:farmland", "style:tight-building", "fairness:stamped-lattice"}};
+			{"terrain:natural", "style:tight-building", "style:fortified", "water:abundant",
+			 "land:connected", "access:chokepoints", "homes:walled", "center:none",
+			 "fruit:contested", "vegetation:lush", "economy:rich-wheat", "layout:grid",
+			 "feature:river", "feature:fords", "feature:terraces", "feature:farmland",
+			 "feature:stone-walls", "feature:roads", "fairness:stamped-lattice"}};
 }

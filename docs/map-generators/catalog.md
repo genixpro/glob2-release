@@ -30,7 +30,7 @@ guide is warranted.
 | [City states](city-states.md) | `city-states` | 17 |
 | [Concrete islands](../../src/map/generator/generators/ConcreteIslandsGenerator.cpp) | `concrete-islands` | 5 |
 | [Continents](continents.md) | `continents` | 44 |
-| [Contested commons](../../src/map/generator/generators/ContestedCommonsGenerator.cpp) | `contested-commons` | 9 |
+| [Contested commons](contested-commons.md) | `contested-commons` | 9 |
 | [Coral](coral.md) | `coral` | 21 |
 | [Crater lakes](crater-lakes.md) | `crater-lakes` | 4 |
 | [Drowned Forest](drowned-forest.md) | `drowned-forest` | 67 |
@@ -42,6 +42,7 @@ guide is warranted.
 | [Fingerprint](fingerprint.md) | `fingerprint` | 26 |
 | [Fjord continent](fjord-continent.md) | `fjord-continent` | 12 |
 | [Forts](forts.md) | `forts` | 35 |
+| [Free Cities](free-cities.md) | `free-cities` | 74 |
 | [Hedgerow Country](hedgerow-country.md) | `hedgerow-country` | 38 |
 | [Hidden Oasis](hidden-oasis.md) | `hidden-oasis` | 57 |
 | [Hilbert River](fractal-maps.md) | `hilbert-river` | 50 |
@@ -64,12 +65,14 @@ guide is warranted.
 | [Portage Lakes](portage-lakes.md) | `portage-lakes` | 65 |
 | [Rain shadow](rain-shadow.md) | `rain-shadow` | 27 |
 | [Rice terraces](rice-terraces.md) | `rice-terraces` | 52 |
+| [Rift Country](rift-country.md) | `rift-country` | 71 |
 | [Ring world](ring-world.md) | `ring-world` | 16 |
 | [River](river.md) | `river` | 2 |
 | [Savannah](savannah.md) | `savannah` | 45 |
 | [Sierpiński Gardens](fractal-maps.md) | `sierpinski-gardens` | 49 |
 | [Spider web](spider-web.md) | `spider-web` | 20 |
 | [Stone highlands](stone-highlands.md) | `stone-highlands` | 14 |
+| [Sunken Quarter](sunken-quarter.md) | `sunken-quarter` | 72 |
 | [Swamp](swamp.md) | `swamp` | 1 |
 | [Switchbacks](switchbacks.md) | `switchbacks` | 24 |
 | [Symmetric arena](symmetric-arena.md) | `symmetric-arena` | 15 |
@@ -80,6 +83,7 @@ guide is warranted.
 | [The Hungry Marches](hungry-marches.md) | `hungry-marches` | 69 |
 | [The Last Treeline](last-treeline.md) | `last-treeline` | 70 |
 | [Tidal flats](tidal-flats.md) | `tidal-flats` | 18 |
+| [Twin Shores](twin-shores.md) | `twin-shores` | 73 |
 | [uniform terrain](../../src/map/generator/generators/UniformGenerator.cpp) | `uniform` | 0 |
 | [Watershed](watershed.md) | `watershed` | 13 |
 | [Who Ate the Map?](who-ate-the-map.md) | `who-ate-the-map` | 66 |

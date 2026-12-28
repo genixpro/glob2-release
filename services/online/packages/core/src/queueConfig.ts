@@ -32,8 +32,7 @@ export const RATED_AIS: readonly Exclude<AiId, 'none'>[] = [
 ];
 
 /**
- * 128x128 generators whose homes are fair by construction (the `fairness:` tag
- * in each generator's registration; see docs/map-generators/adding-a-generator.md):
+ * 128x128 configurations whose homes are fair by construction:
  * exact symmetry (Symmetric Arena, Sierpinski Gardens), solved fairness (Even
  * Ground's catchments, Marchland's rope), and the repeated-wedge and
  * stamped-lattice sets. Emoji (a novelty) and The Gauntlet are left out, as
@@ -41,9 +40,8 @@ export const RATED_AIS: readonly Exclude<AiId, 'none'>[] = [
  * current registry's; a pool entry whose revision an engine agent does not
  * serve fails generation for that sim version.
  *
- * `twoSide` lists generators verified to generate 128x128 with 2 colonies and
- * `fourSide` those that also fit 4 colonies (several lattice and wedge maps
- * refuse four homes at this size). Rice Terraces needs `slant: 0` at 128x128.
+ * `fourColonies` marks eligibility for 2v2. Gardens supports four colonies
+ * in custom games but remains duel-only here. Rice Terraces needs `slant: 0` at 128x128.
  */
 const FAIR_GENERATORS: readonly {
   id: string;
@@ -52,38 +50,38 @@ const FAIR_GENERATORS: readonly {
   params?: Record<string, number>;
 }[] = [
   // exact symmetry and solved fairness
-  { id: 'symmetric-arena', revision: 3, fourColonies: true },
-  { id: 'sierpinski-gardens', revision: 10, fourColonies: false },
-  { id: 'even-ground', revision: 5, fourColonies: true },
-  { id: 'marchland', revision: 4, fourColonies: true },
+  { id: 'symmetric-arena', revision: 4, fourColonies: true },
+  { id: 'sierpinski-gardens', revision: 12, fourColonies: false },
+  { id: 'even-ground', revision: 6, fourColonies: true },
+  { id: 'marchland', revision: 5, fourColonies: true },
   // repeated wedge
-  { id: 'amphitheatre', revision: 11, fourColonies: true },
-  { id: 'carousel', revision: 10, fourColonies: true },
-  { id: 'city-states', revision: 16, fourColonies: true },
-  { id: 'coral', revision: 6, fourColonies: true },
-  { id: 'fjord-continent', revision: 17, fourColonies: true },
-  { id: 'lava-shield', revision: 11, fourColonies: false },
-  { id: 'spider-web', revision: 6, fourColonies: true },
-  { id: 'switchbacks', revision: 12, fourColonies: true },
-  { id: 'tidal-flats', revision: 9, fourColonies: true },
+  { id: 'amphitheatre', revision: 12, fourColonies: true },
+  { id: 'carousel', revision: 11, fourColonies: true },
+  { id: 'city-states', revision: 18, fourColonies: true },
+  { id: 'coral', revision: 9, fourColonies: true },
+  { id: 'fjord-continent', revision: 18, fourColonies: true },
+  { id: 'lava-shield', revision: 13, fourColonies: false },
+  { id: 'spider-web', revision: 8, fourColonies: true },
+  { id: 'switchbacks', revision: 13, fourColonies: true },
+  { id: 'tidal-flats', revision: 10, fourColonies: true },
   // stamped lattice
-  { id: 'allotments', revision: 3, fourColonies: true },
-  { id: 'bajada', revision: 4, fourColonies: true },
-  { id: 'breachable-highlands', revision: 6, fourColonies: false },
-  { id: 'caravanserai', revision: 5, fourColonies: false },
-  { id: 'drumlin-field', revision: 4, fourColonies: true },
-  { id: 'forts', revision: 9, fourColonies: true },
-  { id: 'glacis', revision: 7, fourColonies: false },
-  { id: 'hedgerow-country', revision: 9, fourColonies: true },
-  { id: 'hills', revision: 8, fourColonies: false },
-  { id: 'karst-towers', revision: 4, fourColonies: true },
+  { id: 'allotments', revision: 5, fourColonies: true },
+  { id: 'bajada', revision: 6, fourColonies: true },
+  { id: 'breachable-highlands', revision: 7, fourColonies: false },
+  { id: 'caravanserai', revision: 6, fourColonies: false },
+  { id: 'drumlin-field', revision: 5, fourColonies: true },
+  { id: 'forts', revision: 10, fourColonies: true },
+  { id: 'glacis', revision: 8, fourColonies: false },
+  { id: 'hedgerow-country', revision: 12, fourColonies: true },
+  { id: 'hills', revision: 10, fourColonies: false },
+  { id: 'karst-towers', revision: 5, fourColonies: true },
   { id: 'locust', revision: 6, fourColonies: true },
   { id: 'old-growth', revision: 7, fourColonies: true },
-  { id: 'plantations', revision: 5, fourColonies: true },
-  { id: 'polder', revision: 8, fourColonies: true },
-  { id: 'rain-shadow', revision: 7, fourColonies: true },
-  { id: 'rice-terraces', revision: 5, fourColonies: false, params: { slant: 0 } },
-  { id: 'ring-world', revision: 5, fourColonies: true },
+  { id: 'plantations', revision: 6, fourColonies: true },
+  { id: 'polder', revision: 9, fourColonies: true },
+  { id: 'rain-shadow', revision: 10, fourColonies: true },
+  { id: 'rice-terraces', revision: 7, fourColonies: false, params: { slant: 0 } },
+  { id: 'ring-world', revision: 7, fourColonies: true },
 ];
 
 /** log2 of the map side: 7 = 128 tiles. */

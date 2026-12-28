@@ -23,12 +23,12 @@ were counts of their own until that audit and are percentages since.
 
 | Generator | What the amounts scale | Switches (default) |
 |---|---|---|
-| Swamp, River, Islands, Crater lakes | Each resource's band of the height field: algae the lowest sixth of the water, stone a third of the farmland share just above the beach, wheat and wood the rest as two separate bands, none past the top of the grass. Fruit still counts groves | Stone on hilltops (off): stone on the highest grass instead of by the shore. River also: Winding river (on) |
-| Concrete islands | Each colony's wheat and wood fields (how far in from the coast they reach) and its six stone deposits; the channels' algae (how deep it grows); the neutral islands' wheat half and fruit count | Sandy beaches (on) |
+| Swamp, River, Islands, Crater lakes | Each resource's band of the height field: algae in clumps along the shores, stone a third of the farmland share just above the beach, wheat and wood the rest as two separate bands, none past the top of the grass. Fruit still counts groves | Stone on hilltops (off): stone on the highest grass instead of by the shore. River also: Winding river (on) |
+| Concrete islands | Each colony's wheat and wood fields (how far in from the coast they reach) and its six stone deposits; the channels' algae clumps; the neutral islands' wheat half and fruit count | Sandy beaches (on) |
 | Isles | Each colony's fields and stone deposits, and its algae patch (5×5 at 100) | Land bridges (on); Sandy beaches (on) |
 | Old random | The area of each colony's wheat, wood, stone and algae squares | Colony meadows (on): the cleared grass square round each colony |
 | Old islands | The area of each island's deposits | Extra starting deposit (on): the fourth deposit, of whichever of wheat or wood came out smaller |
-| Contested commons | How many of the commons' zones are wheat, wood or fruit, its quarry's size and the moat's algae; home islands' fields are unscaled | Moat bridges (on); Jagged coastlines (on) |
+| Contested commons | How many of the commons' patches are fields and copses and how thickly they, its orchards, its quarries and the moat's algae are planted; home kits have their own control, Home crops | Moat bridges (on); Paved roads (on); Ditches (on); Cliff walls (on); Jagged coastlines (on) |
 | Maze | The ambient wheat, wood and stone over the loam beds and water banks (40, 20 and 8 tiles per 256 growing tiles at 100), every dead end's treasure (9 fruit tiles), the rubble beside each side of every breach (6 stone tiles) and the algae (24 per 400 water tiles); the homes' kits and quarries are unscaled | Paved roads (on); Treasure in dead ends (on): off, the same fruit is scattered over the growing ground |
 | Fjord continent | The ambient scatter (no fruit), the nunataks' fruit groves, the sea's algae, and the banks' extra clumps; starter kits, bank guarantees and quarry faces are unscaled | Nunatak orchards (on); Fjord bank deposits (on) |
 | Watershed | Separate wheat and wood farmland budgets, stone outcrops, the share of divide knots with a quarry face, confluence fruit groves, and algae at the mouths and in the shallows; starter kits and the rock are unscaled | River delta (on); Meandering rivers (on); Deep channels (on): no algae in the deep cores; Divide outcrops (on) |
@@ -45,7 +45,7 @@ were counts of their own until that audit and are percentages since.
 | Amphitheatre | Every territory's ambient fields and grove, the arena's groves and terrace outcrops, and the bays' algae; every home's kit, the walls' stone and the starting towers are unscaled | None |
 | Switchbacks | Every home's ambient fields and grove, the farms' wheat and woodlots, the plateau's orchard, and the algae; the mountains' stone and the starting towers are unscaled (homes have no separate kit) | Sand roads (on): off, the trails are grass from wall to wall |
 | The Glacis | Garden coverage above starter floors, moat and riverbank wheat/wood, country woodland/fields/outcrops, ford groves and algae; garden starter floors and structural walls are unscaled | Starting tower level (off by default): matching towers inside each fort |
-| Allotments | The field lots' wheat and wood, the woodlots, the quarry and grove lots and the ditches' algae; every city's sites, wood stacks, stock and home fields are unscaled | Garrison (on) |
+| Allotments | Outer beds, sheds, woodlots, commons groves and quarries, and algae scale. Each village keeps its own irrigated starter plots | None |
 | Caravanserai | The outposts' quarry, orchard and algae; every capital's fields, stock and towers, and the oases' and outposts' wheat, are unscaled | Garrison (on) |
 | Continents | Every kind of land's kit (`scaledBiome`): its farmland's wheat and wood shares, its dry reserve, its outcrops, its groves, and its cover (wood over forest, stone over the ranges); the shallows' algae; the islets' prizes are drawn unscaled and every colony's kit is unscaled. `oases` (0-200) scales the pond dug for a colony that starts with no water in reach | Mountain ranges (on): off, a range is savanna; Great rivers (on); Islets (on) |
 | Braided Delta | Fixed wheat and wood kits in every home clearing; wheat on levee loam, woods on lush ground and swamp islands, a three-fruit orchard on the great island, a quarry at each kopje, algae | Resource amounts scale the ambient layers and prizes; the starter kits stay fixed |
@@ -104,6 +104,11 @@ fixed resource pass:
   have no growth rule to prefer and so use a plain noise field rather than fertility. Stone is
   shared out between landmasses and algae between water bodies (a lake apart from the sea), since
   algae only places on water.
+- Algae is sparse on purpose: a landscape's default averages roughly 25 algae tiles a colony on a
+  256×256 map with four colonies. Pick the tiles per clump of `seedAlgae`'s `AlgaeBand` by measuring
+  `resources.types.algae` over some 25 seeds. The count follows the water, so other sizes and colony
+  counts get more or less. Landscapes with a design reason or little water differ: Hidden Oasis has
+  one contested pond, and Anthill and Stone Highlands keep theirs in small ponds.
 - `scatterResources(game, context, densities)` is the shared ambient layer — ordinary, unclaimed
   deposits filling the interior between a generator's deliberate placements — used by Fjord and
   Ring world.

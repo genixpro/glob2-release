@@ -159,8 +159,23 @@ class GameGUITouch
 	// Compact phones show the palette as a rail rising from the thumb corner;
 	// the persistent (Spacious) panel keeps its top-down grid.
 	bool paletteRail(const GAGCore::MobileLayout &ui) const;
-	// Rail cell side in points: tablets name each building beneath its icon.
-	double paletteCellPoints(const GAGCore::MobileLayout &ui) const;
+	// One choice's size in points, including its name (`ui` may be in any unit).
+	struct PaletteCell
+	{
+		double w, h;
+		double label;		// Height of the name beneath the icon; 0 when beside it.
+		bool beside = false; // The name sits to the icon's right.
+	};
+	PaletteCell paletteCell(const GAGCore::MobileLayout &ui) const;
+	// The translated name of a palette choice ("inn", "warflag.0.finished", "zone:1").
+	static std::string choiceName(const std::string &name);
+	// A name kept inside its rectangle: smaller text before clipped or split words.
+	void drawFittedLabel(GAGCore::ViewRect rect, const std::string &text, double textScale);
+	// A square patch of ground marked as the zone looks on the map, centred in `box`.
+	// `zone` is a GameGUIToolManager::ZoneType; a clip keeps scrolled choices in their panel.
+	void drawZoneIcon(GAGCore::ViewRect box, int zone, const SDL_Rect *clip = nullptr);
+	// Phones: the building or flag being placed, named above the OK/Cancel bar.
+	void drawPlacementName();
 	int paletteColumns(const GAGCore::MobileLayout &ui) const;
 	double paletteScrollSign() const;
 	std::optional<PaletteItem> paletteItemAt(GAGCore::ViewPoint point) const;
@@ -225,6 +240,7 @@ class GameGUITouch
 		std::string label;
 		int action;
 		bool selected;
+		const char *topic;
 	};
 	bool lensOpen = false;
 	bool lensVisible() const;
@@ -256,7 +272,13 @@ class GameGUITouch
 	struct ResourceInfo { std::string name, amount; int sprite = 0; unsigned resource = 0; };
 	std::optional<ResourceInfo> resourceInfo() const;
 	void drawResourceInfo();
-	std::vector<std::pair<std::string, int>> tacticalActions() const;
+	struct TacticalAction
+	{
+		std::string label;
+		int action;
+		const char *topic;
+	};
+	std::vector<TacticalAction> tacticalActions() const;
 	void drawTacticalPanel();
 	std::vector<std::pair<std::string, std::string>> unitInfoRows() const;
 	void drawUnitPanel();
@@ -270,6 +292,7 @@ class GameGUITouch
 		std::string label;
 		int kind, value = 0;
 		bool selected = false;
+		const char *topic = "";
 	};
 	//! Whether a building is selected for inspection (GUI state; for layout and input).
 	bool inspecting() const;
@@ -294,7 +317,7 @@ class GameGUITouch
 	struct DialLayout
 	{
 		TouchDial::Geometry geometry;
-		GAGCore::ViewRect header, chips, destroy, bounds;
+		GAGCore::ViewRect header, chips, destroy, destroyLabel, bounds;
 		bool portrait = true;
 	};
 	struct DialRegion
@@ -326,6 +349,10 @@ class GameGUITouch
 	void drawDial();
 	std::array<int, 3> dialRatios() const;
 	void commitRatios(const SceneBuildingPanel &building, const std::array<int, 3> &ratios);
+	std::string helpTarget;
+	GAGCore::ViewPoint helpOrigin{};
+	Uint64 helpStarted = 0;
+	void checkHelpHold();
 	int heldActionKind = -1, heldActionValue = 0;
 	std::string heldActionLabel;
 	bool heldActionConfirmation = false;
